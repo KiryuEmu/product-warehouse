@@ -1,0 +1,46 @@
+# local secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Java / Maven
+**/target/
+*.class
+*.log
+hs_err_pid*
+*.dump
+*.tmp
+
+# Node / frontend
+**/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# IDE / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.iml
+.DS_Store
+Thumbs.db
+
+# runtime data, local verification evidence and downloaded product media
+/logs/
+/Goods/
+/runtime-*.json
+/\-
+
+# large release artifacts are distributed via GitHub Releases, not Git blobs
+/dist/
+/backend/data/
+
+# test / coverage
+coverage/
+playwright-report/
+test-results/

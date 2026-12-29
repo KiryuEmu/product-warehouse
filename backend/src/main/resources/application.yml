@@ -1,0 +1,191 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  compression:
+    enabled: ${SERVER_COMPRESSION_ENABLED:true}
+
+spring:
+  application:
+    name: product-warehouse
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://127.0.0.1:15432/management_system}
+    username: ${DB_USERNAME:pw_admin}
+    password: ${DB_PASSWORD:pw_dev_password}
+    hikari:
+      pool-name: PwHikariPool
+      maximum-pool-size: ${DB_POOL_MAX:20}
+      minimum-idle: 2
+      connection-timeout: 30000
+      validation-timeout: 5000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration/{vendor}
+    baseline-on-migrate: false
+    validate-migration-naming: true
+  jackson:
+    time-zone: UTC
+    serialization:
+      write-dates-as-timestamps: false
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  task:
+    scheduling:
+      pool:
+        size: 1
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 200MB
+      max-request-size: 210MB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when-authorized
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: Product Warehouse
+    version: 0.21.0
+    description: Modular monolith base template for multi-platform product warehouse
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+
+app:
+  seed-demo: ${APP_SEED_DEMO:true}
+  seed-demo-team: ${APP_SEED_DEMO_TEAM:false}
+  security:
+    jwt-secret: ${APP_JWT_SECRET:dev-only-change-me-jwt-secret-at-least-32-bytes-0123456789}
+    token-ttl: ${APP_TOKEN_TTL:PT8H}
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  platform:
+    mock-enabled: ${APP_PLATFORM_MOCK:true}
+  publish:
+    worker-enabled: ${APP_PUBLISH_WORKER_ENABLED:true}
+    poll-interval-ms: ${APP_PUBLISH_POLL_MS:2000}
+    initial-delay-ms: ${APP_PUBLISH_INITIAL_DELAY_MS:5000}
+    batch-size: ${APP_PUBLISH_BATCH_SIZE:10}
+    max-attempts: ${APP_PUBLISH_MAX_ATTEMPTS:3}
+    retry-backoff-seconds: ${APP_PUBLISH_RETRY_BACKOFF_SECONDS:5}
+    daily-limit-per-shop: ${APP_PUBLISH_DAILY_LIMIT:100}
+  media:
+    storage-dir: ${APP_MEDIA_STORAGE_DIR:./data/uploads}
+    max-image-bytes: ${APP_MEDIA_MAX_IMAGE_BYTES:10485760}
+    max-video-bytes: ${APP_MEDIA_MAX_VIDEO_BYTES:209715200}
+  goods:
+    storage-dir: ${APP_GOODS_STORAGE_DIR:../Goods}
+    download-enabled: ${APP_GOODS_DOWNLOAD_ENABLED:true}
+    timeout-seconds: ${APP_GOODS_TIMEOUT_SECONDS:45}
+    max-image-bytes: ${APP_GOODS_MAX_IMAGE_BYTES:31457280}
+    max-video-bytes: ${APP_GOODS_MAX_VIDEO_BYTES:314572800}
+    max-concurrent-downloads: ${APP_GOODS_MAX_CONCURRENT_DOWNLOADS:4}
+    max-concurrent-per-host: ${APP_GOODS_MAX_CONCURRENT_PER_HOST:2}
+  ai:
+    api-key: ${APP_AI_API_KEY:}
+    base-url: ${APP_AI_BASE_URL:https://api.openai.com/v1}
+    image-model: ${APP_AI_IMAGE_MODEL:gpt-image-1}
+    image-size: ${APP_AI_IMAGE_SIZE:1024x1024}
+    timeout-seconds: ${APP_AI_TIMEOUT_SECONDS:90}
+  hot:
+    # Official mall portals + public product link resolution. No third-party hot-list feed.
+    timeout-seconds: ${APP_HOT_TIMEOUT_SECONDS:8}
+    max-redirects: ${APP_HOT_MAX_REDIRECTS:3}
+    max-response-bytes: ${APP_HOT_MAX_RESPONSE_BYTES:2097152}
+    # Test-only: never enable on a deployed node.
+    allow-private-hosts: ${APP_HOT_ALLOW_PRIVATE_HOSTS:false}
+  hot-search:
+    # Keyword sourcing: Kuaishou uses its official API; Pinduoduo reads its mobile web search page.
+    timeout-seconds: ${APP_HOT_SEARCH_TIMEOUT_SECONDS:15}
+    max-response-bytes: ${APP_HOT_SEARCH_MAX_RESPONSE_BYTES:4194304}
+    session-ttl-seconds: ${APP_HOT_SEARCH_SESSION_TTL_SECONDS:1800}
+    max-sessions: ${APP_HOT_SEARCH_MAX_SESSIONS:50}
+    max-items-per-session: ${APP_HOT_SEARCH_MAX_ITEMS:200}
+    max-selected-items: ${APP_HOT_SEARCH_MAX_SELECTED:30}
+    default-page-size: ${APP_HOT_SEARCH_DEFAULT_PAGE_SIZE:20}
+    max-page-size: ${APP_HOT_SEARCH_MAX_PAGE_SIZE:50}
+    kuaishou:
+      # Credentials come from the merchant's open-platform app; leave blank to disable.
+      base-url: ${APP_KUAISHOU_BASE_URL:https://openapi.kwaixiaodian.com}
+      app-key: ${APP_KUAISHOU_APP_KEY:}
+      sign-secret: ${APP_KUAISHOU_SIGN_SECRET:}
+      access-token: ${APP_KUAISHOU_ACCESS_TOKEN:}
+      sign-method: ${APP_KUAISHOU_SIGN_METHOD:MD5}
+      # 1 ordinary plan / 2 product-targeted / 4 store-targeted / 5 exclusive / 6 open investment / 7 exclusive investment.
+      plan-type: ${APP_KUAISHOU_PLAN_TYPE:1}
+    pinduoduo:
+      # Source: https://mobile.yangkeduo.com/search_result.html (server-rendered first screen only).
+      # H5_COOKIE is optional in configuration but required by the site for a real search; keep it server-side.
+      base-url: ${APP_PINDUODUO_BASE_URL:https://mobile.yangkeduo.com}
+      cookie: ${APP_PINDUODUO_H5_COOKIE:}
+      user-agent: ${APP_PINDUODUO_H5_USER_AGENT:Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36}
+  wechat:
+    # Official WeChat API origin used by product / media sync (not the stable-token URL).
+    api-base-url: ${APP_WECHAT_API_BASE_URL:https://api.weixin.qq.com}
+    # Official stable access-token endpoint; AppID/AppSecret are entered per shop, not here.
+    stable-token-url: ${APP_WECHAT_STABLE_TOKEN_URL:https://api.weixin.qq.com/cgi-bin/stable_token}
+    timeout-seconds: ${APP_WECHAT_TIMEOUT_SECONDS:10}
+    # CHANGE in production. Rotating it requires re-saving each shop credential.
+    credential-key: ${APP_WECHAT_CREDENTIAL_KEY:dev-only-change-me-wechat-credential-key-0123456789}
+    # ASYNC: commit local edits first and sync through the durable outbox worker.
+    # SYNC: wait for WeChat before returning from create/update (legacy immediate feedback).
+    sync-mode: ${APP_WECHAT_SYNC_MODE:ASYNC}
+    sync-worker-enabled: ${APP_WECHAT_SYNC_WORKER_ENABLED:true}
+    sync-poll-interval-ms: ${APP_WECHAT_SYNC_POLL_MS:1000}
+    sync-initial-delay-ms: ${APP_WECHAT_SYNC_INITIAL_DELAY_MS:1500}
+    sync-batch-size: ${APP_WECHAT_SYNC_BATCH_SIZE:5}
+    sync-max-attempts: ${APP_WECHAT_SYNC_MAX_ATTEMPTS:5}
+    sync-retry-backoff-seconds: ${APP_WECHAT_SYNC_RETRY_BACKOFF_SECONDS:10}
+    sync-lease-seconds: ${APP_WECHAT_SYNC_LEASE_SECONDS:900}
+  wechat-capture:
+    # Optional Windows desktop plugin: reads visible UI Automation text of an
+    # already-open WeChat Kuaishou mini-program window on this same machine.
+    # Disabled by default; it is not a LAN/remote-device capability.
+    enabled: ${APP_WECHAT_CAPTURE_ENABLED:false}
+    powershell-path: ${APP_WECHAT_CAPTURE_POWERSHELL:powershell.exe}
+    script-path: ${APP_WECHAT_CAPTURE_SCRIPT:}
+    window-title: ${APP_WECHAT_CAPTURE_WINDOW_TITLE:快手短视频}
+    process-name: ${APP_WECHAT_CAPTURE_PROCESS:WeChatAppEx}
+    timeout-seconds: ${APP_WECHAT_CAPTURE_TIMEOUT_SECONDS:20}
+    max-text-nodes: ${APP_WECHAT_CAPTURE_MAX_TEXT_NODES:5000}
+    # Optional explicit WeChat WebView Cache_Data directory (or a parent of webview_* profiles).
+    webview-cache-root: ${APP_WECHAT_CAPTURE_WEBVIEW_CACHE_ROOT:}
+  network:
+    # LAN mode is opt-in. Standalone demo mode remains the default.
+    enabled: ${APP_NETWORK_ENABLED:false}
+    agent-url: ${APP_NETWORK_AGENT_URL:http://127.0.0.1:18444}
+    agent-token: ${APP_NETWORK_AGENT_TOKEN:}
+    timeout-seconds: ${APP_NETWORK_TIMEOUT_SECONDS:20}
+    refresh-throttle-ms: ${APP_NETWORK_REFRESH_THROTTLE_MS:5000}
+    token-ttl: ${APP_NETWORK_TOKEN_TTL:PT30M}
+    max-transfer-bytes: ${APP_NETWORK_MAX_TRANSFER_BYTES:26214400}
+    default-password: ${APP_NETWORK_DEFAULT_PASSWORD:}
+
+logging:
+  level:
+    root: INFO
+    com.productwarehouse: INFO
+    org.hibernate.SQL: WARN

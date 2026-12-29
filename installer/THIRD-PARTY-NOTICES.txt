@@ -1,0 +1,42 @@
+Product Warehouse Management System - Third-party notices
+=========================================================
+
+This installer bundles unmodified runtime executables from these projects:
+
+* Java Runtime Image (JRE) generated with jlink from Eclipse Temurin / OpenJDK 21.
+  Java and OpenJDK are trademarks or registered trademarks of Oracle and/or its affiliates.
+  The JRE legal notices are included by jlink under runtime\jre\legal\ .
+  License information: https://openjdk.org/legal/
+
+* Node.js runtime, node.exe, version 26.10.0.
+  Node.js is released under the MIT license.
+  Copyright Node.js contributors. All rights reserved.
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this
+  software and associated documentation files (the "Software"), to deal in the Software
+  without restriction, including without limitation the rights to use, copy, modify,
+  merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+  permit persons to whom the Software is furnished to do so, subject to the following
+  conditions: The above copyright notice and this permission notice shall be included
+  in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED
+  "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+  TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+  CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+  ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+  IN THE SOFTWARE.
+  Node includes additional third-party components (V8, OpenSSL, ICU, zlib and others);
+  see https://nodejs.org/en/about/previous-releases and the LICENSE file in the official
+  Node.js distribution for their notices.
+
+* NSIS installer engine (only used to build the installer, not bundled in the app payload).
+  Licensed under zlib/libpng license; see https://nsis.sourceforge.io/License .
+
+The application jar contains open-source Spring Boot, Spring Framework, PostgreSQL JDBC,
+Flyway, lettuce, Jackson, springdoc, Apache Commons and other components under their
+respective licenses as recorded in the jar metadata. Docker Engine, PostgreSQL and Redis
+are separate services installed/run by the user and are not redistributed in this installer;
+postgres:16-alpine and redis:7-alpine images are pulled from their registries.
+
+The Product Warehouse application itself runs in a single local installation directory.
+No license key, account credential, cookie or business database from the development tree
+is copied into the installer.

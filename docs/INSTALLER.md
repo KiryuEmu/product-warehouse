@@ -1,0 +1,177 @@
+# Windows 安装包（v0.21.0）
+
+本文说明产品仓库管理系统的 Windows 安装版如何构建、安装、升级、排障与卸载。当前交付包为 **v0.21.0**（2026-12-27 11:54 重新打包并核对哈希，含单管理员 admin/123456、去快捷登录、用户修改/删除与列表/复制本地能力）；§6 的安装/覆盖/卸载实机记录属于 **v0.17.0**，v0.17.1 至 v0.21.0 未重复该整轮交互验收。业务功能与验证口径以 [README](../README.md)、[USER_GUIDE](USER_GUIDE.md) 和 [VERIFICATION](VERIFICATION.md) 为准。
+
+## 1. 交付物
+
+| 项目 | 值 |
+| --- | --- |
+| 安装包 | `dist/installer/ProductWarehouse-Setup-0.21.0.exe` |
+| 大小 | **118,794,680 字节（约 113.3 MiB）** |
+| SHA-256 | `8277f8df13b73f854230d8c338c314af4a56a353d7956c138c25ff279db2d3c7` |
+| 清单/校验文件 | `dist/installer/ProductWarehouse-Setup-manifest.json`、`dist/installer/ProductWarehouse-Setup-0.21.0.exe.sha256` |
+| 平台 | Windows 10/11 x64，当前用户安装，不要求管理员权限 |
+| 内置运行时 | 后端 jar、Web 前端 dist、jlink Java 21 JRE、Node.js 运行时、启动/卸载脚本、微信快手小程序窗口 UIA 助手（`app\tools\wechat-kuaishou-reader\`） |
+| 旁置交付（同目录，不打进 NSIS） | `产品仓库管理系统使用说明.md`（= docs/USER_GUIDE.md）、`mdview-setup-2.0.45.exe`（官网社区版安装包，2,031,400 B，实际 SHA-256 bc785a…53433，官网公示哈希不一致；见 `mdview-installer-source.json`）、对应 `.sha256`；mdview 未签名且未被本任务运行/安装 |
+
+安装包不是代码签名发行版；从网络下载后可能触发 Windows SmartScreen 提示，请核对上面的 SHA-256。应用本身的第三方凭据与在线平台验收边界不受安装包影响。
+
+### 前置条件
+
+- 已安装并可使用 **Docker Desktop**，或带有 Compose v2 的兼容 Docker daemon；`docker ps` 应可正常执行。
+- 首次启动需 Docker 能拉取 `postgres:16-alpine` 与 `redis:7-alpine`；拉取需要网络，之后可离线使用镜像。
+- 目标机**无需**另装 Java、Node.js、Maven 或 pnpm。安装包不包含也不读取开发目录 `.env`，不打包测试库或测试 Goods。
+
+## 2. 安装、启动与停止
+
+1. 运行 `ProductWarehouse-Setup-0.21.0.exe`（v0.20.0、v0.19.0、v0.18.0、v0.17.1、v0.17.0 安装包仍保留在同目录作归档），按向导安装。默认目录 `%LOCALAPPDATA%\Programs\ProductWarehouse`，可用安装向导改到其他目录；静默安装示例见 §5。
+2. 从桌面快捷方式或开始菜单启动「产品仓库」。启动器会初始化本安装专属 `.env`（随机数据库/Redis 密码、JWT 密钥、凭据加密密钥）、启动私有 PostgreSQL/Redis、后端与前端反向代理网关。
+3. 默认访问 <http://127.0.0.1:5173/>；实际端口以安装目录 `.env` 和 `logs\launcher.log` 为准。端口及配置可在首次启动前编辑 `.env`。
+4. 开始菜单「停止服务」只停止 Java/Node，保留数据库和 Redis 容器供下次快速启动。
+5. 全新库只保留管理员用户名 `admin`、初始密码 `123456`（登录页无快捷登录/预填；管理员为受保护账号，页面不提供管理员自助改密，请仅在可信本机/内网使用）。
+
+详细的中文使用说明随包提供为 `README-INSTALL.txt`（源码在 [installer/README-INSTALL.txt](../installer/README-INSTALL.txt)）。
+
+## 3. 数据位置、升级与覆盖安装
+
+安装目录下：
+
+- `.env`：首次启动生成的本安装配置与随机密钥；
+- `data\uploads\`：本地上传或生成的素材；
+- `data\Goods\`：从官方商品页/搜索结果下载的独立素材目录；
+- `data\run\`：运行 PID 记录；
+- `logs\`：`launcher.log`、`backend.out.log`、`backend.err.log`、`frontend.out.log`、`frontend.err.log`、`infra.log`；
+- 专属 Docker 卷：由 `APP_COMPOSE_PROJECT_NAME` 决定的 PostgreSQL/Redis 数据卷（默认 `product-warehouse-installed`）。不要与其他安装或用开发用 `ms-*`/`pw-*` 容器替换。
+
+升级时直接运行新版安装包并选择同一目录。安装程序检测到旧脚本后先调用旧安装的 `-Stop`，再替换程序、前端、运行时与脚本；**不覆盖** `.env`、`data`、`logs` 及数据库卷。升级前仍建议备份数据；不要手改 `.env` 随机密钥，否则已有微信凭据无法解密。
+
+安装副本的脚本、运行时与 jar 仅位于安装目录；源码目录的 `backend/target`、`.env` 和 `Goods` 不会被打包或带入。
+
+## 4. 架构与实现位置
+
+| 文件 | 职责 |
+| --- | --- |
+| `installer/ProductWarehouse.nsi` | NSIS 安装/覆盖/卸载脚本（源码须 UTF-8 BOM）；写入开始菜单/桌面快捷方式与 HKCU 卸载登记；旧服务停止；保留/清除业务数据分支 |
+| `installer/runtime/one-click-start.ps1` | 安装版生命周期脚本：环境初始化、Docker Compose、bundled JRE/Node 进程、就绪探测、状态/停止/清理 |
+| `installer/runtime/frontend-server.mjs` | 使用内置 Node 提供 dist 静态文件并把 `/api` 转发到本机后端 |
+| `installer/runtime/docker-compose.runtime.yml` | 只启动本安装专属 postgres/redis，数据挂载到 Docker 命名卷 |
+| `installer/README-INSTALL.txt`、`installer/THIRD-PARTY-NOTICES.txt` | 随包使用说明与第三方声明 |
+| `installer/assets/product-warehouse.ico` | 应用图标 |
+| `scripts/build-installer.ps1` | 打包脚本：准备 jlink JRE（`zip-6`）、复制 Node/前端/jar/脚本、C# 编译带图标的 `ProductWarehouse.exe`、调用 NSIS 生成安装包与 manifest/校验 |
+
+重新构建（已存在编译好的 jar、前端 dist、runtime 图标等时）：
+
+```powershell
+cd 'D:\Management Syetem'
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -KeepStage
+```
+
+输出到 `dist\installer`。当前构建日志 `logs\verification\installer-v019-build.log`（v0.18.0 / v0.17.1 / v0.17.0 日志为 `installer-v018-build.log` / `installer-v0171-build.log` / `installer-build-v017.log`）。需要重建后端/前端时先按主 README 完成测试与生产构建并停止占用旧 jar 的开发服务；`-RebuildApp` 会调用应用构建，耗时更长。构建脚本同时把 `tools\wechat-kuaishou-reader\read-kuaishou-window.ps1` 放到 `stage\app\tools\wechat-kuaishou-reader\`，并断言存在。**v0.19.0 媒体抓取（只读本机微信 WebView 缓存、下载主图/详情图/视频到 Goods）在后端 jar 中实现，不新增安装阶段动作。**
+
+### 运行时两个实测修复
+
+1. **Compose 文件定位**：运行时先用 `Push-Location server` + 相对 `--env-file ../.env -f docker-compose.runtime.yml`，兼容 Docker Desktop 和本机转发到 WSL 的 `docker.cmd`（后者不能可靠解释 Windows 绝对路径或透传 Windows 环境变量）。卸载清理同样走该 helper。
+2. **Windows PowerShell 5.1 就绪探测解码**：`Invoke-WebRequest -UseBasicParsing` 对 `application/vnd.spring-boot.actuator.v3+json` 返回的是 `byte[]`，旧实现直接 `[string]$response.Content` 会得到以空格分隔的字节数字，健康/版本检查永不匹配。现在先判断 `-is [byte[]]` 再以 UTF-8 解码，随后才做 `"status":"UP"`、`VERSION` 对应版本（v0.17.0 时为 `"version":"0.17.0"`，当前为 `0.19.0`）和前端 `<title>` 检查。修复后内置运行时启动约 12 秒即 ready，API/前端均正常。
+3. **JVM 内存**：启动参数固定堆上限 `-Xmx768m`（含 `-Xms128m`、UTF-8 文件/输出编码），避免在 Docker/WSL 并存的小内存主机上 JRE 保留过大的虚拟提交导致原生 `mmap` 失败。此为桌面单用户安装版边界，正式多用户高并发部署请用外部服务配置并调优。
+
+## 5. 静默命令与卸载
+
+在 PowerShell 中，静默安装的 `/D=` 必须放最后且是原始路径（工具层若传数组可能被错误分词）：
+
+```powershell
+$setup = 'D:\Management Syetem\dist\installer\ProductWarehouse-Setup-0.19.0.exe'
+$target = "$env:LOCALAPPDATA\Programs\ProductWarehouse"
+Start-Process -FilePath $setup -ArgumentList "/S /D=$target" -Wait -PassThru
+```
+
+安装目录中的运行时脚本：
+
+```powershell
+powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\one-click-start.ps1 -NoBrowser -NoPause   # 启动（供自动化；默认双击带界面）
+powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\one-click-start.ps1 -Status -NoPause
+powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\one-click-start.ps1 -Stop -NoPause
+```
+
+卸载从开始菜单或「设置 → 应用」运行 `uninstall.exe`，可保留数据或彻底删除。静默卸载：
+
+```powershell
+# 保留 .env、data、logs 和数据库卷；移除程序文件、快捷方式、注册表项及本安装的容器
+Start-Process -FilePath "$target\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+# 彻底删除：额外删除业务文件、专属数据库/Redis 卷（不可恢复）
+Start-Process -FilePath "$target\uninstall.exe" -ArgumentList '/S','/PURGEDATA=1' -Wait -PassThru
+```
+
+卸载只操作当前安装目录、其 Compose 项目和 `ProductWarehouse` 应用注册项；不删除其他安装、开发用 `ms-*`/`pw-*` 容器或源码目录。保留模式故意留下 `.env`、`data`、`logs` 与数据卷供重装恢复。
+
+### 5.1 v0.19.0 构建与交付核对（2026-12-26，历史）
+
+v0.19.0 在窗口文本读取插件的后端新增真实媒体抓取：只读本机微信 WebView 缓存定位主图/详情图/视频原始地址并经 Goods 管道下载原文件；helper 同步更新为只提取页面数字商品/店铺 ID。`scripts/build-installer.ps1` 仍把更新后的 helper 复制到 `app\tools\wechat-kuaishou-reader\read-kuaishou-window.ps1`（断言存在）；缓存扫描/下载位于后端 jar，无需新增安装动作或 `.env` 变量（可选 `APP_WECHAT_CAPTURE_WEBVIEW_CACHE_ROOT` 默认自动探测）。重新打包 exit 0，日志 `logs\verification\installer-v019-build.log`，NSIS 参数 `VERSION=0.19.0`、`VI_VERSION=0.19.0.0`。首次打包尝试在本机虚拟内存不足时 jlink 报 `Native memory allocation (mmap) failed`，停止服务/释放内存后重试成功；最终产物完整。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| 最终 NSIS 构建 | 成功；安装包 118,791,041 B（约 113.3 MiB），SHA-256 `6ee71e15209bd42dfcd724984ef6e2159b4c19f5409db3778658ccdb943afda0`；EXE FileVersion/ProductVersion=0.19.0，ProductName=产品仓库管理系统 |
+| 清单/校验文件 | `ProductWarehouse-Setup-manifest.json`：version=0.19.0，bytes=118791041，sha256 同上，stagedPayloadBytes=226,395,433，builtAtUtc=2026-12-26T11:09:14.0847238Z；同目录 `.sha256` 一致；`Get-FileHash` 复核一致 |
+| 打包输入 | `backend/target/product-warehouse-backend-0.19.0.jar`（69,282,922 B，19:01:39）与最终前端 `frontend/dist/`（v0.19.0 构建，1759 modules / 7.41 s）；launcher/运行时/脚本按脚本重建；更新后的 helper 断言存在后复制到 `app\tools\wechat-kuaishou-reader\` |
+| 未重复验收 | **未重新执行**静默安装、同目录覆盖、bundled Java/Node 启动、`-Status/-Stop`、保留数据卸载、重装恢复、`/PURGEDATA=1` 清理；**安装版内实际调用 UIA 助手、扫描微信 WebView 缓存或下载 CDN 媒体也未实机验收**（这些在开发版/默认运行实例实测通过）；这些安装结论仍属于 v0.17.0（§6）。安装版需 Docker 引擎与 Compose v2 的前置条件未变；媒体下载还需可访问快手 CDN |
+
+历史构建记录：[v0.19.0](VERIFICATION_v0.19.0.md) 118,791,041 B / SHA-256 `6ee71e15…3afda0`；[v0.18.0](VERIFICATION_v0.18.0.md) 118,773,042 B / SHA-256 `9445bfb5…ea10ca`；[v0.17.1](VERIFICATION_v0.17.1.md) 118,758,750 B / SHA-256 `4286a246…40246`。
+
+### 5.2 v0.20.0 构建与交付核对（2026-12-26，历史）
+
+v0.20.0 新增下发商品复制本地修改（`POST /api/products/{id}/copy-local`）与商品列表摘要投影/SKU 聚合优化；没有新增数据库迁移或安装动作。`scripts/build-installer.ps1` 在停服务、`JAVA_TOOL_OPTIONS=-Xmx256m -XX:ReservedCodeCacheSize=64m` 下单独运行 exit 0：日志 `logs/verification/installer-v020-build.log`，NSIS 参数 `VERSION=0.20.0`、`VI_VERSION=0.20.0.0`。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| 最终 NSIS 构建 | 成功；`dist/installer/ProductWarehouse-Setup-0.20.0.exe` **118,792,538 B**（约 113.3 MiB），SHA-256 `f0aca4a7ce2c728a6fc5d5d842e7cac0e1c881304a19263947da1b2c9c751b21`；EXE FileVersion/ProductVersion=0.20.0，ProductName=产品仓库管理系统 |
+| 清单/校验文件 | `ProductWarehouse-Setup-manifest.json`：version=0.20.0、bytes=118792538、sha256 同上、stagedPayloadBytes=226,402,996、builtAtUtc=2026-12-26T11:55:19.4150905Z；`.sha256` 与 `Get-FileHash` 一致 |
+| 打包输入 | `backend/target/product-warehouse-backend-0.20.0.jar`（69,288,612 B，2026-12-26 19:46:40，SHA-256 `068b90334926b4492075b23607c4001aa2a301a56f3ca22f2be2e7a74dc02fb1`）与最终前端 `frontend/dist/`（v0.20.0 构建，1759 modules / 7.49 s）；launcher/运行时/脚本重建；微信窗口读取助手断言存在后复制到 `app\tools\wechat-kuaishou-reader\` |
+| 未重复验收 | **未重新执行**静默安装、同目录覆盖、bundled Java/Node 启动、`-Status/-Stop`、保留数据卸载、重装恢复、`/PURGEDATA=1` 清理；**安装版内复制本地流程/列表优化未实机验收**（已在开发实例、隔离测试库 E2E 通过）。安装验收结论仍属于 v0.17.0（§6）；需 Docker + Compose v2 前置条件未变 |
+
+### 5.3 v0.21.0 构建与交付核对（2026-12-27）
+
+v0.21.0 变更：单管理员 admin/123456、去登录页快捷登录/预填、旧默认库一次性归并旧五演示账号到 admin、用户管理新增修改（姓名/可选密码重置）与删除（下级/商品/店铺/任务依赖 409 保护）、新增使用说明及 mdview 旁置交付。`scripts/build-installer.ps1` 未改主体；在停服务、`JAVA_TOOL_OPTIONS=-Xmx256m -XX:ReservedCodeCacheSize=64m` 下单独运行 exit 0：`logs/verification/installer-v021-build.log`，NSIS `VERSION=0.21.0`、`VI_VERSION=0.21.0.0`。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| 最终 NSIS 构建 | 成功；`dist/installer/ProductWarehouse-Setup-0.21.0.exe` **118,794,680 B**（约 113.3 MiB），SHA-256 `8277f8df13b73f854230d8c338c314af4a56a353d7956c138c25ff279db2d3c7`；EXE FileVersion/ProductVersion=0.21.0、ProductName=产品仓库管理系统；`.sha256`、Get-FileHash、manifest 一致 |
+| 清单/校验文件 | `ProductWarehouse-Setup-manifest.json`：version=0.21.0、bytes=118794680、sha256 同上、stagedPayloadBytes=226,412,884、builtAtUtc=2026-12-27T03:54:45.8861419Z |
+| 打包输入 | `backend/target/product-warehouse-backend-0.21.0.jar`（69,293,837 B，2026-12-27 11:41:33，SHA-256 `4f49195092fb39638ca24a304f2d48632e6734cc03e093faf2a1ac4487bc6727`）与最终前端 `frontend/dist/`（v0.21.0 构建，1759 modules / 8.65 s，`frontend-v021-build.log`）；launcher/运行时/脚本重建，窗口读取助手仍断言存在并复制 |
+| 同目录旁置文件 | `mdview-setup-2.0.45.exe` 2,031,400 B / SHA-256 `bc785a295c01640c4286a9c11cc11a54629e7d982bbac880459493b1d1533433` / ProductVersion 2.0.45 / NotSigned；官方下载页公示值（d797…0b0c7）与实际字节不一致（页面校验标题还写 v2.0.36），已在 `mdview-installer-source.json` 记录；Defender 扫描无威胁；**未运行/安装**，原有 mdview 1.0.195 未升级。`产品仓库管理系统使用说明.md` 与 `docs/USER_GUIDE.md`、根 `使用说明.md` SHA 相同；不进 NSIS |
+| 未重复验收 | **未执行**静默安装、覆盖、bundled Java/Node 启动、`-Status/-Stop`、卸载、重装、`/PURGEDATA=1`；**安装版内账号归并/admin 登录/用户修改删除/使用说明/mdview 均未实机验收**（已在开发版：升级库备份→v0.21 启动归并→smoke 8/8；浏览器 E2E 9/9；全新空库只种 admin；新建用户跨重启保留）。安装验收结论仍属于 v0.17.0 §6 |
+
+## 6. v0.17.0 真实验收记录（2026-12-25，历史）
+
+环境：Windows，隔离安装目录 `installer\build\acceptance\installed`，验收配置写入该目录 `.env`（仅测试临时随机凭据，不打包）；隔离端口 `FRONTEND_PORT=15180`、`SERVER_PORT=18180`、PostgreSQL `25442`、Redis `26389`，Compose 项目 `pw-installer-v017-accept`，保留 `dev` profile、demo seed 与 mock 开关。验收截图/日志均在 `logs/verification/installer-v017/`。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| 最终 NSIS 构建 | 成功；安装包 118,748,975 B；SHA-256 `041f5b…de4f2`（完整值见 §1）；清单/校验文件生成 |
+| 静默安装与隔离目录 | 首次安装 exit 0；真实默认用户注册表/快捷方式路径；应用与内置运行时只在该目录 |
+| 覆盖更新 | 同目录重装 exit 0；`.env` SHA-256 保持不变；`data\uploads\keep.txt`、`data\Goods\keep.txt`、`logs\acceptance-marker.txt` 保留；脚本更新为带探测修复版本 |
+| 内置运行时启动 | exit 0，`READY v0.17.0: http://127.0.0.1:15180/`；后端 PID 13732、前端 PID 31880；实际 `java.exe`/`node.exe` 路径均来自安装目录 `runtime\` |
+| 运行健康/业务只读 smoke | `/actuator/health` = `UP`；`/actuator/info.app.version` = `0.17.0`；前端 HTTP 200 标题「产品仓库」；经安装版网关 `/api/auth/login` code 0、`/api/products` 与 `/api/shops` code 0，未触发外部写入 |
+| 状态与停止 | `-Status` 返回 `RUNNING v0.17.0` exit 0；`-Stop` 停止 Java/Node，15180/18180 无监听，私有数据库容器保留 |
+| 停止后重新启动 | 再次启动约 12 秒 `READY`；health UP/version/front200 正常；数据 marker 与 `.env` 哈希保留 |
+| 静默卸载（保留数据） | `uninstall.exe /S` exit 0；`ProductWarehouse.exe`、`app`、`frontend`、`runtime`、`server`、`scripts`、`uninstall.exe` 均移除；桌面/开始菜单快捷方式移除；专属容器移除且 15180/18180/25442/26389 无监听；`.env`、三项数据/日志 marker 文件仍在 |
+| 保留数据后重装 | exit 0；数据 marker 与 `.env` 恢复可见，安装程序重新写入 |
+| 静默彻底卸载 | `uninstall.exe /S /PURGEDATA=1` exit 0；安装目录、快捷方式、程序均移除；专属容器与 `pw-installer-v017-accept` 卷均不存在；其他开发容器不受此卸载命令影响 |
+| 环境清理 | 隔离安装目录已彻底卸载删除；测试临时数据库/容器/卷清理；本地验证程序与真实交付安装包区分，未将测试 `.env` 或素材收入安装包 |
+
+补充说明：本机 Docker daemon 由 WSL `UbuntuDev` 承载。验收时发现该发行版无活跃客户端会闲置挂起，表现为包括既有开发容器在内的全部容器一起短暂重启，健康探测超时（并非应用或卸载脚本发出 down）。已用 `wsl.exe -d UbuntuDev -u root -- sleep infinity` 保持会话；`logs/verification/installer-v017/wsl-keepalive.pid` 记录本次验收保活 PID。普通 Windows + Docker Desktop 桌面常驻环境通常由 Docker Desktop 负责保持引擎运行；若精简环境用 WSL 后端且 daemon 被系统挂起，需保持 Docker Desktop/WSL 引擎活跃再启动应用。这个环境问题与上面的 PS5.1 探测 bug 是两件事：前者导致数据库中途不可达，后者导致后端健康时安装版也永远读不到 JSON 文本。
+
+### 复现/验证日志索引
+
+- `logs/verification/installer-v017/installed-start-success.stdout.log`：修复探测后首次内置运行 `READY`。
+- `logs/verification/installer-v017/installed-restart-success.stdout.log`：停止后再次启动成功。
+- `logs/verification/installer-v017/installed-stop-restart.log`：停止输出。
+- `installer/build/acceptance/installed/logs/launcher.log`：隔离安装副本运行日志；卸载后该目录已删除，保留于验收摘要与 stdout 记录。
+- `logs/verification/installer-v017/probe-debug.ps1`：用于确认 Windows PowerShell 5.1 返回字节数组的临时诊断脚本（非交付运行时代码）。
+- `logs/verification/installer-build-v017.log`：最终安装包构建输出（最新 hash 对应日志尾部）。
+
+## 7. 未覆盖/边界
+
+- **v0.17.1 / v0.18.0 / v0.19.0 仅完成重新构建与产物/哈希/manifest 核对**，未重复 v0.17.0 的静默安装、覆盖保留数据、内置运行时启动、卸载与清理实机流程；v0.18.0/v0.19.0 安装版内通过 UIA/缓存读取微信窗口并下载媒体也尚未实机验收。交付前若要在干净机器部署，建议按 §5/§6 的步骤做一次冒烟，并按 [WECHAT_KUAISHOU_WINDOW_PLUGIN.md](WECHAT_KUAISHOU_WINDOW_PLUGIN.md) 在本机 Windows 微信上点一次「读取已打开的快手商品」，核对主图、详情图、视频保存到 Goods。
+- 未在第二台干净 Windows 机器或不同系统语言环境重新做人工 GUI 安装向导逐步验收；v0.17.0 验收真实执行的是当前 Windows 主机的静默安装/覆盖/卸载与运行。安装向导文本/UI 未逐步截图，但 NSIS 构建与静默路径覆盖。
+- 未做代码签名、企业集中部署或自动更新；覆盖安装由管理员手动运行新版安装包完成。
+- 未在真实 Docker Desktop 而非本机 WSL Docker 转发的另一台主机上复测；使用标准 Compose 相对路径与 Docker Desktop 默认能力，但跨机器前仍应按 §6 做一次启动 smoke。
+- 安装包不改变平台接入边界：拼多多仍需合法 H5 Cookie；微信/快手真实写入、快手开放平台搜索等仍按主验证报告，不能把安装成功当成真实第三方平台通道验收。

@@ -1,0 +1,33 @@
+spring:
+  datasource:
+    url: ${TEST_DB_URL:jdbc:postgresql://127.0.0.1:15432/management_system_test}
+    username: ${TEST_DB_USERNAME:pw_admin}
+    password: ${TEST_DB_PASSWORD:pw_dev_password}
+
+app:
+  seed-demo: true
+  seed-demo-team: true
+  platform:
+    mock-enabled: true
+  publish:
+    worker-enabled: false
+    daily-limit-per-shop: 100000
+    max-attempts: 3
+    retry-backoff-seconds: 1
+  media:
+    storage-dir: ${java.io.tmpdir}/pw-test-media-uploads
+  goods:
+    download-enabled: false
+  wechat:
+    stable-token-url: ${TEST_WECHAT_STABLE_TOKEN_URL:http://127.0.0.1:1/cgi-bin/stable_token}
+    timeout-seconds: 1
+    credential-key: test-only-wechat-credential-master-key-0123456789
+    # Existing contract tests assert synchronous confirmation/rollback; async outbox is
+    # covered explicitly by WechatSyncOutboxIntegrationTest with its own properties.
+    sync-mode: SYNC
+
+logging:
+  level:
+    root: WARN
+    com.productwarehouse: INFO
+    org.flywaydb: INFO

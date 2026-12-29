@@ -1,0 +1,31 @@
+{
+  "name": "product-warehouse-frontend",
+  "version": "0.21.0",
+  "private": true,
+  "type": "module",
+  "description": "产品仓库管理系统 · Vue 3 + Vite + Element Plus 管理端基础模板",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "type-check": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "2.3.2",
+    "axios": "1.22.0",
+    "element-plus": "2.14.10",
+    "pinia": "3.0.4",
+    "vue": "3.5.48",
+    "vue-router": "4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@vitejs/plugin-vue": "6.1.2",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vue-tsc": "3.4.4"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}
