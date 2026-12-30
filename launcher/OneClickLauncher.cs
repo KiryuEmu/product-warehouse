@@ -34,7 +34,20 @@ namespace ProductWarehouse.Launcher
                 }
             }
 
-            Console.Title = stop ? "产品仓库 · 停止服务" : "产品仓库 · 一键启动";
+            // build-installer.ps1 compiles this executable with /target:winexe so a
+            // desktop shortcut does not leave a console window open. A winexe has
+            // no console handle by default, and Console.Title throws IOException
+            // there (0xE0434352). The title is cosmetic; never let it abort startup.
+            try
+            {
+                Console.Title = stop ? "产品仓库 · 停止服务" : "产品仓库 · 一键启动";
+            }
+            catch (IOException)
+            {
+            }
+            catch (PlatformNotSupportedException)
+            {
+            }
 
             if (!File.Exists(script))
             {

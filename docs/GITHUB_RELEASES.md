@@ -1,14 +1,14 @@
 # GitHub 仓库基线、历史版本与发布资产
 
-本文件说明产品仓库管理系统迁入 GitHub 时的代码基线、可追溯的版本资料和二进制资产归属。
+本文件说明产品仓库管理系统迁入 GitHub 时的代码基线、可追溯的版本资料和二进制资产归属，并记录 **v0.21.1 Windows 桌面启动器热修**的发布资产。
 
 ## 1. 源码基线
 
-- 当前源码快照：**v0.21.0**，首次 Git 提交位于 `main` 分支。
+- 当前源码快照：**v0.21.1（v0.21.0 功能基线 + Windows 安装版桌面启动器热修）**，位于 `main` 分支。v0.21.0 源码是首次纳入 Git 的基线提交；v0.21.1 在其上修复启动器并更新版本、验证与交付文档，业务后端 / 数据库迁移不变。
 - 接手的原开发目录 `D:\Management Syetem` 此前没有 `.git`、提交、分支、标签或远端，因此不存在可直接迁移的旧版源码历史。本仓库不会把当前源码标记成旧版源码，也不会用旧版构建产物重建或伪造旧提交。
 - **2026-12-30 工作区迁移**：本地工作副本已从原 D 盘目录最终整体迁至 `E:\DSH WorkState\Management Syetem`，Git 远端与提交历史保持不变；上句保留首次入库时的历史来源说明。
 - 原项目保留的历史资料一并纳入基线：`docs/VERIFICATION_v0.8.0.md` 至 `VERIFICATION_v0.20.0.md`、`docs/WECHAT_KUAISHOU_WINDOW_PLUGIN_v0.18.0.md`、历史验证截图，以及 `README.md` 的版本沿革。
-- 旧版可执行产物放在 GitHub Releases，不写入 Git 对象库。各版本的 Release 标签指向同一个 v0.21.0 基线提交，仅用于归档该版本的构建包，**不代表对应版本的源码快照**。
+- 可执行产物放在 GitHub Releases，不写入 Git 对象库。**v0.16.0–v0.21.0** 的 Release 标签指向同一个 v0.21.0 基线提交，仅用于归档对应版本的构建包，**不代表对应版本的源码快照**。**v0.21.1** 的标签指向本次热修提交，与源码及文档版本一致；其旧版归档标签仍不改写。
 
 ## 2. 历史资产范围
 
@@ -31,12 +31,13 @@ Git 只跟踪源码、配置样例、构建脚本、文档与历史验证截图�
 | v0.19.0 | 有 | 有 | — |
 | v0.20.0 | 有 | 有 | — |
 | v0.21.0 | 有 | 有 | `ProductWarehouse-v0.21.0-Bundle.zip` |
+| v0.21.1 | 有 | 有 | `ProductWarehouse-v0.21.1-Bundle.zip`（热修版） |
 
-未找到 v0.15.0 及更早版本的可用构建包；更早版本目前只能通过上述历史验证文档和版本沿革追溯。v0.21.0 的完整交付包内含主安装包、`产品仓库管理系统使用说明.md`、`mdview-setup-2.0.45.exe`、来源说明、manifest、`SHA256SUMS.txt` 和打包说明。
+未找到 v0.15.0 及更早版本的可用构建包；更早版本目前只能通过上述历史验证文档和版本沿革追溯。v0.21.0 的完整交付包内含主安装包、`产品仓库管理系统使用说明.md`、`mdview-setup-2.0.45.exe`、来源说明、manifest、`SHA256SUMS.txt` 和打包说明。v0.21.1 的完整交付包沿用同一结构和第三方 mdview 原件，更新主安装包、启动器说明与使用指南；总包解压后顶层目录为 `ProductWarehouse-v0.21.1-Bundle\`。
 
 ## 3. 资产校验值
 
-以下为 2026-12-29 在本地重新计算的结果。安装器与 v0.21.0 交付包的 SHA-256 和同目录 `.sha256` 文件一致；各 JAR 没有原 `.sha256` 旁文件，以下值为本次归档时计算。
+以下为 2026-12-29 在本地重新计算的历史结果，以及 2026-12-30 构建 v0.21.1 后重新计算的当前结果。安装器与交付包的 SHA-256 和同目录 `.sha256` 文件一致；各 JAR 没有原 `.sha256` 旁文件，以下值为归档时计算。
 
 | 版本 | Release 资产 | 字节数 | SHA-256 |
 | --- | --- | ---: | --- |
@@ -55,8 +56,12 @@ Git 只跟踪源码、配置样例、构建脚本、文档与历史验证截图�
 | v0.21.0 | `ProductWarehouse-Setup-0.21.0.exe` | 118,794,680 | `8277f8df13b73f854230d8c338c314af4a56a353d7956c138c25ff279db2d3c7` |
 | v0.21.0 | `ProductWarehouse-v0.21.0-Bundle.zip` | 120,838,851 | `5497a699e3a8695de77638475a38373a020221f36c312c6557585debcc8ce37d` |
 | v0.21.0 | `mdview-setup-2.0.45.exe`（也位于交付包内） | 2,031,400 | `bc785a295c01640c4286a9c11cc11a54629e7d982bbac880459493b1d1533433` |
+| v0.21.1 | `product-warehouse-backend-0.21.1.jar` | 69,293,839 | `fdc15daebb36c04801a800b1f0a58b6d7feb1712b228b864488264e410691cee` |
+| v0.21.1 | `ProductWarehouse-Setup-0.21.1.exe` | 118,802,578 | `185b370693da272acde79ebaf143138b7d18956622c3e10d389c41a94cb621bb` |
+| v0.21.1 | `ProductWarehouse-v0.21.1-Bundle.zip` | 120,848,356 | `d0eee3115e5d1496b47d02de51cba0cacb6b48b4d17b4dc059d0f7cbf13e8ee6` |
+| v0.21.1 | `mdview-setup-2.0.45.exe`（也位于交付包内，原件复用） | 2,031,400 | `bc785a295c01640c4286a9c11cc11a54629e7d982bbac880459493b1d1533433` |
 
-每个可用的安装器旁文件 `ProductWarehouse-Setup-<版本>.exe.sha256` 以及 v0.21.0 交付包的 `.sha256` 随对应 Release 一并上传。校验命令示例（PowerShell）：
+每个可用安装器的旁文件 `ProductWarehouse-Setup-<版本>.exe.sha256` 以及 v0.21.0 / v0.21.1 交付包的 `.sha256` 随对应 Release 一并上传。v0.21.1 同时归档 JAR、主安装包、exe 校验文件、完整交付包与 zip 校验文件。校验命令示例（PowerShell）：
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\ProductWarehouse-Setup-0.21.0.exe
@@ -64,7 +69,8 @@ Get-FileHash -Algorithm SHA256 .\ProductWarehouse-Setup-0.21.0.exe
 
 ## 4. 下载、安装与验收边界
 
-- 普通的仓库下载（Clone / ZIP）得到 v0.21.0 源码、脚本与文档；可执行版本请从 Releases 下载。
-- v0.21.0 主安装器是 Windows x64 自包含安装程序，但运行时仍需本机 Docker Desktop 或兼容的 Docker Compose v2 来启动 PostgreSQL / Redis。安装与升级步骤见 [USER_GUIDE.md](USER_GUIDE.md)、[INSTALLER.md](INSTALLER.md) 和 [README-INSTALL.txt](../installer/README-INSTALL.txt)。
-- v0.21.0 `mdview-setup-2.0.45.exe` 来自 mdview.cn 官网；其实际 SHA-256 与下载页公示值不一致，且未签名。来源、哈希差异与处理边界见交付包内 `mdview-installer-source.json` 和 README；它未在本次归档中运行或重新安装。
+- 普通的仓库下载（Clone / ZIP）得到 **v0.21.1** 源码、脚本与文档；可执行版本请从 Releases 下载。`v0.21.1` 标签与源码一致，不能将 v0.16.0–v0.21.0 的旧版二进制标签误当作旧版源码。
+- v0.21.1 主安装器仍是 Windows x64 自包含安装程序，运行时需本机 Docker Desktop 或兼容的 Docker Compose v2 启动 PostgreSQL / Redis。它修复安装版图形桌面启动器在无控制台时设置 `Console.Title` 抛异常、双击无反应的问题，并更新自身版本资料；业务代码、接口与数据库迁移不变。
+- **v0.21.1 验收边界**：官方安装包、JAR、前端、启动器已构建并核对 SHA-256/manifest；92 tests、26 类与前端生产构建通过。安装目录采用同次构建产物等价更新后，修复后的图形启动器已实际拉起自带 runtime，健康 UP、版本 0.21.1、登录页可见。**本轮没有完成标准 NSIS 向导覆盖/卸载回归或安装版内整轮业务 E2E**；本构建宿主机上新旧包的向导均写入目标 exe 受阻，实际采用等价更新路径并保留原始备份，详见 [VERIFICATION.md](VERIFICATION.md) §4 与 [HANDOFF.md](HANDOFF.md) §3.0。v0.21.0 功能验证属于基线，原文归档在 [VERIFICATION_v0.21.0.md](VERIFICATION_v0.21.0.md)。安装与升级步骤见 [USER_GUIDE.md](USER_GUIDE.md)、[INSTALLER.md](INSTALLER.md) 和 [README-INSTALL.txt](../installer/README-INSTALL.txt)。
+- v0.21.0 / v0.21.1 交付包中的 `mdview-setup-2.0.45.exe` 为同一原件，来自 mdview.cn 官网；其实际 SHA-256 与下载页公示值不一致，且未签名。来源、哈希差异与处理边界见交付包内 `mdview-installer-source.json` 和 README；它未在本次归档中运行或重新安装。
 - 历史安全、功能与安装验收的范围各不相同，详见 [VERIFICATION.md](VERIFICATION.md) 和 [README.md](../README.md) 各版本说明。GitHub 归档只原样保存已有构建包，不表示旧版本被重新测试、重建或签名。

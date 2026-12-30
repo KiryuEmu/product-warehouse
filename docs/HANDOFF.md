@@ -1,6 +1,8 @@
-# 产品仓库管理系统 — 对话交接摘要（截至 2026-12-27，v0.21.0；2026-12-30 最终迁至 E:\DSH WorkState）
+# 产品仓库管理系统 — 对话交接摘要（2026-12-30，v0.21.1；工作副本 E:\DSH WorkState）
 
-> 给新对话：先读本文件；再读 [VERIFICATION.md](VERIFICATION.md)（v0.21.0 当前）→ [USER_GUIDE.md](USER_GUIDE.md)（用户使用说明）→ [WECHAT_KUAISHOU_WINDOW_PLUGIN.md](WECHAT_KUAISHOU_WINDOW_PLUGIN.md)（插件说明，仍为 v0.19.0 实测）→ [README.md](../README.md) 顶部 → [ARCHITECTURE.md](ARCHITECTURE.md) 顶部 + §29 → [API_LIST.md](API_LIST.md) 顶部 + §18。历史归档只在追溯时看：`VERIFICATION_v0.20.0.md`、`_v0.19.0.md`、`_v0.18.0.md` 等；不要通读旧归档。
+> 给新对话：先读本文件；再读 [VERIFICATION.md](VERIFICATION.md)（v0.21.1 当前）→ [USER_GUIDE.md](USER_GUIDE.md)（用户使用说明）→ [WECHAT_KUAISHOU_WINDOW_PLUGIN.md](WECHAT_KUAISHOU_WINDOW_PLUGIN.md)（插件说明，仍为 v0.19.0 实测）→ [README.md](../README.md) 顶部 → [ARCHITECTURE.md](ARCHITECTURE.md) 顶部 + §29 → [API_LIST.md](API_LIST.md) 顶部 + §18。历史归档只在追溯时看：`VERIFICATION_v0.21.0.md`、`VERIFICATION_v0.20.0.md`、`_v0.19.0.md`、`_v0.18.0.md` 等；不要通读旧归档。
+>
+> **2026-12-30 v0.21.1 桌面启动热修（当前）**：修复 Windows 图形启动器（`/target:winexe` 无控制台）设置 `Console.Title` 抛 `IOException` 导致双击桌面快捷方式无反应。仅启动器、版本号和相应说明变化，业务代码、接口、数据库均未改。已在本机安装目录 `E:\ProductWarehouse` 用同次构建产物更新并实测：仓库自带 JRE/Node 启动后端/前端，前端 200、健康 UP、`app.version=0.21.1`，`.env`/数据/日志保留。**本构建环境的 NSIS 向导写入目标 exe 失败（旧 v0.21.0 同样），所以本轮没有完成标准向导覆盖/卸载验收，实际安装是等价产物更新；详见当前 VERIFICATION 的边界说明。**
 >
 > **2026-12-30 目录迁移（最终位置）**：项目工作副本已整体迁至 `E:\DSH WorkState\Management Syetem`，这是当前唯一保留的本地工作副本。Git 仓库、本地数据、构建产物、Docker 命名卷与前端依赖已随迁；源与目标的文件哈希、Git 基线已核验，前端依赖已按锁文件刷新并构建成功。`management-system` 的 `ms-*` 容器从新目录启动，当前入口为 <http://127.0.0.1:8088/>；下文一键启动/5173 记录是源码开发版说明，Docker 开发栈的实际情况见本记录。本文活动路径已更新，`VERIFICATION_v*.md` 等历史归档保留旧路径原文。
 
@@ -14,17 +16,16 @@
 
 请先按顺序读：
 1. E:\DSH WorkState\Management Syetem\docs\HANDOFF.md（本交接摘要）
-2. E:\DSH WorkState\Management Syetem\docs\VERIFICATION.md（当前 v0.21.0 验证）
+2. E:\DSH WorkState\Management Syetem\docs\VERIFICATION.md（当前 v0.21.1 验证）
 3. E:\DSH WorkState\Management Syetem\docs\USER_GUIDE.md（使用说明）
 4. E:\DSH WorkState\Management Syetem\docs\WECHAT_KUAISHOU_WINDOW_PLUGIN.md（插件说明）
 需要时再看 README.md、ARCHITECTURE.md §29、API_LIST.md §18。
 不要读旧的 VERIFICATION_v*.md 归档，除非需要追溯。
 
-当前版本 v0.21.0：单机默认只保留管理员账号 admin / 密码 123456；登录页已移除演示账号快捷登录与预填；
-人员管理新增修改（姓名/可选重置密码）与删除（有下级/商品/店铺/发布任务依赖时保护）。
-旧默认库 5 个演示账号已一次性归并到 admin（5 商品、4 店铺保留）；新库只种 admin。
-后端 92 tests/26 类、E2E 9/9、smoke 8/8、安装包与使用说明/mdview 在同目录。
-当前 Docker 开发栈入口 http://127.0.0.1:8088/；源码一键启动为 http://127.0.0.1:5173/（后端 8080）。若用一键启动，执行 E:\DSH WorkState\Management Syetem\一键启动.exe -NoBrowser -NoPause。
+当前版本 v0.21.1：修复 Windows 图形启动器在无控制台设置 Console.Title 抛 IOException 导致安装版桌面快捷方式无反应。
+业务基线与 v0.21.0 相同：单机默认仅 admin / 123456、登录页无快捷登录/预填、人员管理可编辑/重置密码/删除、旧演示账号已一次性归并。
+v0.21.1 后端 92 tests/26 类通过，前端 1759 modules 构建成功；实际安装目录 E:\ProductWarehouse 已运行后端 0.21.1 并打开登录页。
+开发 Docker 栈入口 http://127.0.0.1:8088/；已安装版入口 http://127.0.0.1:5173/（后端 8080）。源码一键启动：E:\DSH WorkState\Management Syetem\一键启动.exe -NoBrowser -NoPause。
 构建/测试前先看 HANDOFF.md 的内存注意事项。先确认服务与文档状态，然后等我的下一步需求；不要重做已完成内容。
 ```
 
@@ -34,9 +35,10 @@
 | --- | --- |
 | 真实项目根 | `E:\DSH WorkState\Management Syetem`（拼写确为 **Syetem**，路径含空格，命令中要引号） |
 | 会话默认 cwd（非项目目录） | `C:\Users\gwy20\Documents\deepseek-harness\default-workspace`（仅临时运行；不要改其中的 `product-warehouse` 骨架。项目真实目录在 E 盘） |
-| 当前版本 | **v0.21.0**（2026-12-27） |
-| 当前服务 | 迁移后本地 Docker Compose `full` 栈：前端 <http://127.0.0.1:8088/>；后端/PostgreSQL/Redis 只映射容器网络或本机 15432/16379。源码一键启动方式使用前端 5173 / 后端 8080；会话切换后进程或容器可能变化，先核对入口与 `/actuator/info` 的 `app.version=0.21.0` |
+| 当前版本 | **v0.21.1**（2026-12-30 桌面启动热修；功能基线 v0.21.0） |
+| 当前服务 | 迁移后本地 Docker Compose `full` 开发栈前端 <http://127.0.0.1:8088/>，`ms-*` 仍保留。v0.21.1 实际安装副本 `E:\ProductWarehouse` 实测使用 bundled JRE/Node，入口 <http://127.0.0.1:5173/>、后端 8080；它使用 Docker 项目 `product-warehouse-installed`（PostgreSQL 25432、Redis 26379），不要与开发容器混淆。会话切换后先核对 `/actuator/info` 的 `app.version` |
 | 启动/停止 | `cd 'E:\DSH WorkState\Management Syetem'; .\一键启动.exe -NoBrowser -NoPause`（无窗口会阻塞到就绪，约 13–16 秒）；停止 `.\一键启动.exe -Stop -NoPause`（只停后端/前端，DB/Redis 保留） |
+| 本机安装副本 | `E:\ProductWarehouse`（v0.21.1）。启动桌面快捷方式「产品仓库」即运行安装根 `ProductWarehouse.exe`，它再启动 `runtime\jre` 的 Java 与 `runtime\node` 的前端，约 10 秒就绪；实测入口 5173、后端 8080。安装版与源码开发实例不要混为同一进程或数据库。 |
 | 健康/版本 | `GET http://127.0.0.1:8080/actuator/health`、`GET /actuator/info` → `app.version` |
 | 登录 | **当前默认库唯一账号 `admin` / 密码 `123456`**（角色 ADMIN、显示名系统管理员、受保护）。旧默认密码 `Admin@123456` 已失效。角色定义仍为 ADMIN/SUPERVISOR/TEAM_LEAD/MEMBER，供 admin 新建下级使用；没有注册入口 |
 | 数据库 | PostgreSQL 16 `127.0.0.1:15432/management_system`（`pw_admin`，密码在 `.env`，勿写出来）；Redis 16379（`.env` 端口/密码）。Docker WSL；容器 `ms-postgres`、`ms-redis` |
@@ -51,12 +53,23 @@
 - 后端 `com.productwarehouse` 模块化单体 Spring Boot 3.5 / Java 21 / Maven；前端 Vue 3.5 + Vite + TypeScript + Element Plus + Pinia；`auth-agent` 独立认证助手；`tools/` 桌面插件脚本；`Goods/` 采集媒体目录。
 - 用户偏好：实际完成并测试，不只给方案；中文回复；**下载媒体要原始 CDN 原文件，不要转码/修改版**；审批 never ask；U 盘物理密钥+程序自加密、GitHub 集成继续预留。
 - 近期版本（越上越新）：
-  - **v0.21.0（当前）**：登录页去快捷登录/预填；默认唯一 admin/123456；旧 5 演示账号一次性归并 admin（保留商品/店铺）；用户可修改姓名/重置密码/删除（含依赖保护）；新增完整 Markdown 使用说明；同目录交付 mdview 2.0.45。92 tests/26 类、E2E9/9、smoke8/8；见当前 `VERIFICATION.md`。
+  - **v0.21.1（当前）**：Windows 安装版图形启动器热修（无控制台保护 `Console.Title`、异常不再中止启动）；业务功能/接口/数据库不变。92 tests/26 类、前端构建通过、安装副本真实启动并登录页可见 v0.21.1；见当前 `VERIFICATION.md`。
+  - **v0.21.0（功能基线）**：登录页去快捷登录/预填；默认唯一 admin/123456；旧 5 演示账号一次性归并 admin（保留商品/店铺）；用户可修改姓名/重置密码/删除（含依赖保护）；新增完整 Markdown 使用说明；同目录交付 mdview 2.0.45。92 tests/26 类、E2E9/9、smoke8/8；见归档 `VERIFICATION_v0.21.0.md`。
   - **v0.20.0**：下发商品「复制本地」可编辑；商品列表摘要投影 + SKU 聚合（实体加载 1068→18，中位 70.0→40.5ms）；接口62；归档 `VERIFICATION_v0.20.0.md`。
   - **v0.19.0**：窗口媒体抓取（主图9/详情11/视频1，Goods 21文件，21/21 SHA一致）；插件文档仍为 v0.19.0 当前实测；归档 `VERIFICATION_v0.19.0.md`。
   - v0.18.0：窗口 UIA 文本；v0.17.1：快手纯文字分享；v0.17.0：微信分享导入；≤v0.16各归档。
 
-## 3. v0.21.0 当前功能与实现——最重要
+## 3. v0.21.1 当前热修与 v0.21.0 功能基线——最重要
+
+### 3.0 v0.21.1 桌面启动热修与实测（当前）
+
+- **原始现象与根因**：v0.21.0 的 `scripts/build-installer.ps1` 用 `/target:winexe` 编译 `launcher/OneClickLauncher.cs`，桌面/开始菜单直接启动时没有控制台；入口无保护执行 `Console.Title = stop ? ... : ...` 抛 `IOException`（底层 0xE0434352）。旧安装版双击无界面、`logs` 无 `READY`，开发机从有控制台的 shell 启动不能代表真实快捷方式路径。v0.21.1 将该标题设置包在 `try/catch (IOException)` 与 `catch (PlatformNotSupportedException)` 中，标题纯装饰，失败不阻止后续 `one-click-start.ps1`。业务代码、API（仍64）、数据库（仍V1–V9）未改。
+- **版本/产物**：`backend/pom.xml`、`application.yml app.version`、`backend/Dockerfile` jar名、`frontend/package.json`、`MainLayout.vue`/`LoginView.vue`/`SetupView.vue` 版本字样统一 0.21.1；`README.md`、`docs/USER_GUIDE.md`、根 `使用说明.md`、`installer/README-INSTALL.txt` 已写热修/版本；`docs/VERIFICATION.md` 当前为 v0.21.1，旧 v0.21.0 报告归档 `VERIFICATION_v0.21.0.md`。
+- **后端测试**：`logs/verification/backend-v0211-test.log`：`mvn -B test`，**92 tests / 26 类，0 failures / 0 errors / 0 skipped，BUILD SUCCESS**，Total time 00:48.685s。未新增业务测试（不改业务逻辑）；前端 `logs/verification/frontend-v0211-build.log`：**1759 modules / built in 6.87s**，仅有既有 chunk 提示。
+- **JAR**：`backend/target/product-warehouse-backend-0.21.1.jar` **69,293,839 B**，SHA-256 `fdc15daebb36c04801a800b1f0a58b6d7feb1712b228b864488264e410691cee`；`backend-v0211-package.log`。旧 0.21.0 jar 仍在 target 作历史。
+- **安装包**：`dist/installer/ProductWarehouse-Setup-0.21.1.exe` **118,802,578 B（约113.3MiB）**，SHA-256 `185b370693da272acde79ebaf143138b7d18956622c3e10d389c41a94cb621bb`，PE ProductName产品仓库管理系统、ProductVersion/FileVersion 0.21.1；`.sha256`、manifest（bytes同上、stagedPayloadBytes226,413,324、builtAtUtc2026-12-30T11:54:13.0660705Z）三方一致。`logs/verification/installer-v0211-build.log` exit0。v0.21.0 及更早安装包仍保留在目录中作历史，不覆盖。
+- **实际安装/实测（重要）**：因本 DSH 桌面/服务上下文的标准 NSIS 向导（v0.21.1 和旧 v0.21.0 都一样）无法写入任何目标目录的 `ProductWarehouse.exe`，最终直接把同次构建的 `ProductWarehouse.exe`（csc用当前源码编译，25,600B，SHA-256 `da71785f7ddf2a8c44b89f8ee8cea8cddd968b457af2580f91a470aa63b1e4f3`）、v0.21.1 jar、新 `frontend/dist`（30文件、与源0差异）、README/VERSION同步到 `E:\ProductWarehouse`；注册表 `HKCU:\Software\ProductWarehouse` 与卸载项 DisplayVersion→0.21.1。保留 `.env`（1,569B，SHA-256 `b070ec35c0642095cf72e10eb2a8f1d04057966ab34fd287050fd7aff461a2d8`）、data、logs、专属Docker卷和 runtime（176文件155,066,200B）；原0.21.0启动器/jar/前端备份在 `E:\DSH WorkState\v0211-overlay-backup`。详见当前 VERIFICATION 与 `logs/verification/v0211-installed-runtime-evidence.json`。
+- **启动实测**：用桌面程序同一路径 `E:\ProductWarehouse\ProductWarehouse.exe`（CUA getApp）无参数启动；安装根 `logs\launcher.log` 新记录 `2026-12-30 20:05:17 [INFO] READY v0.21.1: http://127.0.0.1:5173/ (backend 17008, frontend 24084)`。当前 Java/Node 确从 `E:\ProductWarehouse\runtime\jre\bin\java.exe`、`runtime\node\node.exe` 运行；前端 GET HTTP200 标题产品仓库，`GET http://127.0.0.1:8080/actuator/health` HTTP200 `{"status":"UP"}`，`/actuator/info` HTTP200 `app.version=0.21.1`，无 token `/api/products` 401 符合鉴权。Chrome 打开登录页显示 v0.21.1，截图 `docs/screenshots/v0.21.1-installed-desktop-login.png`。普通 Windows 安装向导的完整覆盖/卸载验收未完成，不能把 overlay 实测写成向导回归通过。
 
 ### 3.1 登录页与单管理员（已验证）
 
@@ -82,19 +95,20 @@
 
 ### 3.4 版本文件与构建产物
 
-- 版本统一 **0.21.0**：`backend/pom.xml`、`backend/src/main/resources/application.yml` 的 `app.version`（注意 `info.app.name/version/description` 均 4 空格缩进；曾因版本补丁丢缩进启动失败，勿重犯）、`backend/Dockerfile` jar 名、`frontend/package.json`、`frontend/src/layout/MainLayout.vue`、`frontend/src/views/LoginView.vue`、`frontend/src/views/SetupView.vue`；`installer/README-INSTALL.txt` 已把初始凭据改成 admin/123456 并提示无快捷登录。
+- **v0.21.0 功能基线**（2026-12-27，历史）版本统一 **0.21.0**：`backend/pom.xml`、`backend/src/main/resources/application.yml` 的 `app.version`（注意 `info.app.name/version/description` 均 4 空格缩进；曾因版本补丁丢缩进启动失败，勿重犯）、`backend/Dockerfile` jar 名、`frontend/package.json`、`frontend/src/layout/MainLayout.vue`、`frontend/src/views/LoginView.vue`、`frontend/src/views/SetupView.vue`；`installer/README-INSTALL.txt` 已把初始凭据改成 admin/123456 并提示无快捷登录。当前 v0.21.1 的产物与哈希见 §3.0，下列 0.21.0 行仅作历史基线。
 - Jar：`backend/target/product-warehouse-backend-0.21.0.jar` **69,293,837 B**，2026-12-27 11:41:33，SHA-256 `4f49195092fb39638ca24a304f2d48632e6734cc03e093faf2a1ac4487bc6727`（`backend-v021-package.log`）。旧 0.20 jar 留在 target 作历史。
 - 最终前端：`logs/verification/frontend-v021-build.log` exit0，**1759 modules / 8.65s**；`LoginView-M_U2fOF8.js`8.56kB、`UsersView-DiB4N1op.js`17.79kB、`ProductsView-CWOTyVpd.js`193.67kB、入口 `index-tzCHprP8.js`1,132.02kB(gzip376.25)、`UsersView-1Iwdt9BV.css`5.84kB、`LoginView-CP59XDlj.css`9.39kB；仅既有 chunk>500kB warning。
 - 安装包：`dist/installer/ProductWarehouse-Setup-0.21.0.exe` **118,794,680 B**，SHA-256 `8277f8df13b73f854230d8c338c314af4a56a353d7956c138c25ff279db2d3c7`；manifest version0.21.0 / bytes118794680 / stagedPayloadBytes226,412,884 / builtAtUtc2026-12-27T03:54:45.8861419Z；EXE ProductVersion0.21.0；`installer-v021-build.log`。**仅构建/哈希/manifest核对，未安装交互验收/安装副本内功能未实跑**。
 
 ## 4. 关键证据/日志（路径相对 `E:\DSH WorkState\Management Syetem`）
 
+- **当前 v0.21.1 热修证据**：`logs/verification/backend-v0211-test.log`（92 tests/26 类通过）、`frontend-v0211-build.log`（1759 modules）、`backend-v0211-package.log`、`installer-v0211-build.log`；`v0211-installed-runtime-evidence.json`（安装版本、启动器/JAR/安装包哈希、前后端健康、安装目录真实进程/文件对比）、`docs/screenshots/v0.21.1-installed-desktop-login.png`；`E:\ProductWarehouse\logs\launcher.log` 20:05:17 `READY v0.21.1`，`.env`哈希与备份均见§3.0。完整报告当前 `VERIFICATION.md`；旧 v0.21.0 归档 `VERIFICATION_v0.21.0.md`。
 - **全量后端**：`logs/verification/backend-v021-test.log` — `mvn -B test` **92 tests / 26 类，0 failures / 0 errors / 0 skipped，BUILD SUCCESS，Total time 01:02 min**。聚焦 `v021-user-focused-test.log`（UserManagement 2 + HierarchyDistribution 3 通过）。新增 `backend/src/test/java/com/productwarehouse/UserManagementIntegrationTest.java`。
 - **性能/复制本地（v0.20 仍生效）**：`backend-v020-test.log`、`perf-v020-baseline-test.log`、`perf-v020-after-projection-test.log`；列表优化基线→结果 实体1068→18、集合52→2、中位70.0→40.5ms（单机隔离夹具，不代表生产 P50/吞吐）；本版未改商品列表/复制代码。
 - **默认库升级/备份**：`logs/backup/management_system-before-v0.21.0.dump` 68,543B sha c043f39a…e6cf43（pg_dump -Fc，pg_restore -l 可读）；`logs/one-click/backend.out.log` 首次升级有 `Consolidated 5 legacy demo accounts into admin...`。`runtime-v021-smoke.mjs/json`：**8/8**（health UP/version0.21/front200/旧密码401/新密码200/用户仅admin/商品店铺归管理员/dashboard）。`v021-fresh-seedcheck.json`（空库只种 admin）、`v021-restart-persistence.json`（新用户跨重启保留）。`v021-seedcheck-backend.out.log` 为空库测试日志（临时库已 drop）。
 - **浏览器 E2E**：`logs/verification/e2e-v021/ui-v021-admin-users.mjs` → `ui-v021-admin-users-result.json`、`ui-v021-admin-users.log`；**9/9，browserErrors=0**：登录页无 `.demo-block/.demo-card`、无旧账号、输入为空→admin/123456 登录→人员管理仅 admin 行/无按钮→UI 新增主管→编辑弹窗改名+新密码→旧密码401/新密码200→删除确认→恢复仅 admin；cleanup alreadyGone；默认库无临时用户。截图 `docs/screenshots/v0.21.0-login-no-quick-login.png`、`-users-admin-only.png`、`-user-edit-dialog.png`、`-users-after-cleanup.png`。
 - **构建/安装包**：`frontend-v021-build.log` / `installer-v021-build.log` / `backend-v021-package.log`；`mdview-installer-source.json`、`mdview-setup-2.0.45.exe.sha256`；`本机 mdview 1.0.195` 仍在 `D:\Program Files (x86)\mdview`（原样未升级）。
-- **文档**：当前 `VERIFICATION.md`（v0.21）与归档 `VERIFICATION_v0.20.0.md`；`USER_GUIDE.md`、根 `使用说明.md`、`dist/installer/产品仓库管理系统使用说明.md`；README 顶部 v0.21 + 新章节 + 历史；ARCHITECTURE 顶部 + §29；API_LIST 顶部 + §18 + 总表64；INSTALLER 顶部/§5.3；PERFORMANCE 审计顶部 v0.20 note（性能内容未改）；`WECHAT_KUAISHOU_WINDOW_PLUGIN.md` 顶部需为 v0.21 未改插件 note（此轮已加/见文件）。文档链接检查日志 `logs/verification/doc-links-v021.log`（收尾跑后数字见 VERIFICATION §4.4/§6）。
+- **文档（v0.21.0 基线证据）**：当时当前 `VERIFICATION.md`（v0.21）已归档 `VERIFICATION_v0.21.0.md`；`USER_GUIDE.md`、根 `使用说明.md`、`dist/installer/产品仓库管理系统使用说明.md` 三份同步；README/ARCHITECTURE/API_LIST 当前为 v0.21.1 热修说明加 v0.21.0 功能基线；INSTALLER 说明安装产物与边界；PERFORMANCE 审计顶部 v0.20 note（性能内容未改）；`WECHAT_KUAISHOU_WINDOW_PLUGIN.md` 顶部为未改插件 note。旧文档链接检查日志 `logs/verification/doc-links-v021.log`。
 
 ## 5. 启动/构建/测试/发布命令与内存注意事项（非常重要）
 
@@ -119,7 +133,7 @@
   $env:JAVA_TOOL_OPTIONS='-Xmx256m -XX:ReservedCodeCacheSize=64m'
   powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 *> .\logs\verification\installer-v021-build.log
   ```
-  成功更新 manifest/.sha256/EXE（约几十秒），临时 stage 删除；旁置的说明书/mdview 不归构建脚本管，重建后仍需确认同目录文件在。启动：`.\一键启动.exe -NoBrowser -NoPause`，约14–16秒；`-Stop`只停 Java/Node，DB/Redis 留。
+  成功更新 manifest/.sha256/EXE（约几十秒），临时 stage 删除；旁置的说明书/mdview 不归构建脚本管，重建后仍需确认同目录文件在。源码开发启动：`.\一键启动.exe -NoBrowser -NoPause`。**桌面快捷方式对应的是已安装根 `E:\ProductWarehouse\ProductWarehouse.exe`，不是源码树的 `一键启动.exe`；v0.21.1 修复了安装根图形启动器的无控制台异常。** 安装根 launcher **只读 `E:\ProductWarehouse`，与源码副本不同**；覆盖发布需同步 exe/JAR/前端并保留用户 `.env`、data、logs、Docker 卷。当前安装版约10秒就绪。`-Stop`只停 Java/Node，DB/Redis 留。
 - **默认库注意**：现在 users=1 admin、products=5、shops=4 全归 admin，distributions=0、listing1/jobs3历史；**不要再次运行或重设归并逻辑误删 admin 新用户/业务数据**。`seedDemoTeam=false` 生产默认；旧五账号集合逻辑不会再在只有 admin 时触发。若需重置 admin 密码/恢复默认库，先用 `logs/backup/management_system-before-v0.21.0.dump` 或新备份（`docker exec postgres pg_dump -Fc` → 容器内 `/tmp` 用 base64 传主机，`docker compose cp` 不支持服务→Windows主机；证据方法见 VERIFICATION §3.1）。
 - **Pid/服务**：最终 PID 后端2416/前端1908（19:55:07→19:55:22）。调试中 `一键启动` 不要用 Windows PowerShell 的 `| Out-Host` 管道（可能等子进程继承的 stdout 句柄而挂起；直接 `& '.\一键启动.exe' ...` 在工具里正常；挂起脚本被 job_kill 时其子 java/node 会一起停，需重新启动）。CUA/桌面操作只在需要看 UI 时使用；默认本机服务用普通 API/浏览器即可。
 - **验证命令/证据惯例**：node scripts 在 `logs/verification/`（runtime-v021-smoke.mjs、e2e-v021/ui-v021-admin-users.mjs、v021-restart-persistence-check.mjs）。测试文档检查 `node logs\verification\check-doc-links-v0131.mjs`；本轮变更多，收尾已跑并存 `doc-links-v021.log`（见 VERIFICATION §4.4/§6 实际数字）。版本/文档约定：pom/application.yml/Dockerfile/package.json/三处 Vue 同改；README 顶部+更新章节+历史沿革+构建/验证摘要+安装包块+截图；ARCHITECTURE顶部+新§；API_LIST顶部+§+总表行；VERIFICATION先归档旧当前→新当前；INSTALLER顶部/§；HANDOFF；安装包只哈希核对时必须写未实机验收。
@@ -129,13 +143,14 @@
 - **默认 admin 弱密码 123456** 仅适合可信本机/内网，未实现管理员自助改密/强制改密；页面不能修改/删除 admin 或自己；不要把端口暴露公网。单管理员是初始/清理基线，管理员仍可逐级新增/编辑/删除用户。旧库自动归并仅精确匹配旧五演示账号集合（若有人工自定义账号，不会自动清除，需备份后在 UI 逐个处理）。
 - **用户修改/删除**：仅单机模式；用户名/角色/直属上级/归属不可改；密码重置后已发 JWT 到期前仍可能有效（无黑名单/即时吊销）；删除只允许无下级/商品/店铺/发布任务，不提供一键转移；`network_account` 等隐式级联依赖未在真实网络模式验证；网络模式两个新方法400，原网络账号目录“只填用户名”列表保留（不自动登录/不填密码）。
 - **微信小店 API**：用户指南按官方文档描述取得 AppID/AppSecret 的路径（微信小店后台→服务市场→经营工具→自研）；本轮未用真实凭据联网验证/未申请权限，实际后台名/流程以微信为准。AppSecret/access_token 加密不回显既有功能未改。系统不签发密钥、不绕审核/IP白名单。
-- **mdview**：官网 2.0.45 下载包实际 SHA 与官网公示不一致（页面仍旧v2.0.36标题），NotSigned，仅从官网链接获取并经 Defender 扫描未发现威胁；未运行/未安装，不保证供应链绝对可信；严格场景改用官网 Microsoft Store 签名版/GitHub 官方核对。**主安装程序 0.21 只做构建/哈希/manifest/EXE版本核对，未重复安装/覆盖/卸载验收，安装版内升级/新用户CRUD/说明/mdview打开均未实机**。旁置说明/mdview不打包 NSIS；build-installer 不会拷贝/更新它们。
+- **mdview**：官网 2.0.45 下载包实际 SHA 与官网公示不一致（页面仍旧v2.0.36标题），NotSigned，仅从官网链接获取并经 Defender 扫描未发现威胁；未运行/未安装，不保证供应链绝对可信；严格场景改用官网 Microsoft Store 签名版/GitHub 官方核对。
+- **v0.21.1 安装验收边界**：已实际用同次构建产物更新 `E:\ProductWarehouse` 并运行验证，旧 `.env`/data/logs/卷保留；但 **NSIS 向导在本 DSH 上下文旧包、新包都不能写入目标 `ProductWarehouse.exe`**，所以标准向导的完整覆盖/卸载、安装版内 Docker 冷启动/新用户 CRUD/说明与 mdview 打开均**未**在该向导路径验收。不能宣称“标准安装包覆盖已全通过”。旁置说明/mdview 不打包 NSIS，build-installer 不会拷贝/更新它们。
 - **未重跑**：v0.20 复制本地浏览器 E2E、v0.19 真实微信窗口媒体 E2E、v0.17 纯文字 UI 回归等；这些旧代码未改，后端92例全通过提供回归。未对 mdview 逐项渲染指南做图/表审美验证（纯Markdown）。未做安装版里 Docker 冷启动/权限测试。
 - 旧插件/媒体边界仍如 `WECHAT_KUAISHOU_WINDOW_PLUGIN.md`；默认库现有微信凭据是否真实可用未在本轮验收；不要新写默认库商品以触发外部微信同步。
 
 ## 7. 下一轮接手建议
 
-1. 读本文件→VERIFICATION→USER_GUIDE→插件说明；确认 `GET /actuator/info` version=0.21.0、front200、默认库 users=1 admin/products5/shops4。若没起服务：`.\一键启动.exe -NoBrowser -NoPause`（先看 Docker/WSL 是否正常）。
+1. 读本文件→VERIFICATION→USER_GUIDE→插件说明；确认 `GET /actuator/info` version=0.21.1、front200。开发实例：若没起服务，源码 `.\一键启动.exe -NoBrowser -NoPause`；安装实例：`E:\ProductWarehouse\ProductWarehouse.exe`，当前为 v0.21.1 且已实测启动（先看 Docker/WSL 是否正常）。默认库基线仍 users=1 admin/products5/shops4；源码开发栈与安装版是不同的数据库端口/容器项目，勿混用。
 2. 要看界面/功能：浏览器 <http://127.0.0.1:5173/> → admin / 123456 → 人员管理/店铺管理/商品仓库；不要把测试账号留在默认库。新增测试/清理最好自行创建后删除。
 3. 改任何代码：按 §5 版本文档流程；跑全量后端测试（92/26 基线）与前端 build；写操作/E2E 的临时账号或数据库须清理；默认库升级如再涉及数据改动先备份。若改 mdview/说明书，记得三处副本同步并重跑文档链接检查。
-4. 剩余可做优化/需求（未要求勿擅动）：管理员改密/强制首次改密/用户转移资产；网络模式用户编辑删除；Element Plus 按需/弹窗懒加载；真实安装版实机验收；mdview 哈希来源再核、固定校验；更新旧历史文档中标注为当前的不实句子（以本文件/VERIFICATION 为准）。
+4. 剩余可做优化/需求（未要求勿擅动）：管理员改密/强制首次改密/用户转移资产；网络模式用户编辑删除；Element Plus 按需/弹窗懒加载；在正常交互桌面/具备 TEMP 写权限的构建环境完成标准 NSIS 覆盖/卸载验收；mdview 哈希来源再核、固定校验；旧历史文本中标注为当前的不实句子以本文件/当前 VERIFICATION 为准。

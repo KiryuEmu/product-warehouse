@@ -138,7 +138,7 @@ onMounted(async () => {
         </div>
 
         <div class="hero-body">
-      <div class="hero-chip">{{ networkMode ? '局域网协作版 v0.21.0' : '多平台商品中台 · 基础模板 v0.21.0' }}</div>
+      <div class="hero-chip">{{ networkMode ? '局域网协作版 v0.21.1' : '多平台商品中台 · 基础模板 v0.21.1' }}</div>
           <h1>把分散的商品资料，<br /><span>变成可执行的发布任务。</span></h1>
           <p class="hero-lead">
             统一沉淀抖音小店、微信小店与快手小店的商品信息；上级可以逐级开户并把商品下发给下辖成员，让选品、上架、下架有序流转。
