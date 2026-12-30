@@ -12,7 +12,7 @@
 
 > **GitHub 仓库与历史归档**：本仓库首次纳入 Git 时的源码基线是 v0.21.0；原开发目录此前没有 Git 历史，因此更早版本没有源码快照。保留的历史验证资料与 v0.16.0–v0.21.0 构建包见 [docs/GITHUB_RELEASES.md](docs/GITHUB_RELEASES.md)。下文 `dist/…`、`backend/target/…` 等是本地构建/打包路径，不随 Git 跟踪；在 GitHub 下载可执行版本请使用 Releases 中的归档资产（旧版 Release 标签仅归档二进制，不代表旧版源码）。
 
-> **工作区迁移（2026-12-30）**：本地工作副本已整体迁至 `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem`，开发、构建与 Docker Compose 现从此目录运行。本文活动路径与命令已更新为该副本；历史发布归档与旧版验证原文保留当时记录。
+> **工作区迁移（2026-12-30，最终位置）**：本地工作副本已整体迁至 `E:\DSH WorkState\Management Syetem`，开发、构建与 Docker Compose 现从此目录运行。本文活动路径与命令已更新为该副本；历史发布归档与旧版验证原文保留当时记录。
 
 ### Windows 自包含安装包（v0.21.0）
 
@@ -375,7 +375,7 @@
 - 部署：Docker Compose（项目 `management-system`）、Nginx 1.27、Temurin 21 JRE、命名卷 `ms_pgdata / ms_redisdata / ms_media`。
 
 ```
-C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem
+E:\DSH WorkState\Management Syetem
 ├─ backend/  Spring Boot 单模块 com.productwarehouse（0.19.0）
 │  ├─ src/main/java/com/productwarehouse/{common,config,security,identity,organization,product,distribution,shop,publish,dashboard,media,platform,network,shareimport}
 │  ├─ src/main/java/com/productwarehouse/network/{agent,api,entity,repository,service}
@@ -438,7 +438,7 @@ C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem
 ### 4.2 开发模式
 
 ```powershell
-cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem"
+cd "E:\DSH WorkState\Management Syetem"
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-infra.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\dev-backend.ps1 -SkipInfra
 # 另开终端：
@@ -461,7 +461,7 @@ Flyway 启动时自动迁移 V1–V8；旧开发库会自动应用新迁移（V8
 每个节点各自拥有 **一个空数据库、一个独立媒体目录、一个 agent 数据目录、一个后端进程和一份前端**；节点间不共享数据库。先构建两个 jar（见 §5），再对每个节点分别执行（新开终端，示例为节点 A；`<LAN_IP>` 填该设备被其他节点访问到的局域网 IP）：
 
 ```powershell
-cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem"
+cd "E:\DSH WorkState\Management Syetem"
 
 # 1) 认证助手：控制口只绑 127.0.0.1，节点口对局域网监听
 $env:PW_AGENT_TOKEN = "pw-lan-shared-secret-at-least-24-chars"   # 每节点自己设置，>=24位；后端须使用同一值
@@ -472,7 +472,7 @@ java -jar .\auth-agent\target\pw-auth-agent.jar `
 
 ```powershell
 # 2) 同一节点的后端（另开终端；数据库需提前创建为空库，演示种子在 LAN 模式跳过）
-cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem"
+cd "E:\DSH WorkState\Management Syetem"
 $env:DB_URL = "jdbc:postgresql://127.0.0.1:15432/pw_node_a"
 $env:DB_USERNAME = "pw_admin"; $env:DB_PASSWORD = "pw_dev_password"
 $env:APP_MEDIA_STORAGE_DIR = "D:\pw-lan\node-a-media"
@@ -486,7 +486,7 @@ Pop-Location
 
 ```powershell
 # 3) 本机前端（另开终端）
-cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\frontend"
+cd "E:\DSH WorkState\Management Syetem\frontend"
 $env:VITE_PROXY_TARGET = "http://127.0.0.1:8080"
 pnpm run dev
 ```
@@ -513,7 +513,7 @@ pnpm run dev
 
 ```powershell
 # 后端测试（需 ms-postgres 健康；使用 management_system_test，不影响开发库）
-cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\backend"
+cd "E:\DSH WorkState\Management Syetem\backend"
 mvn test
 
 # 打包（Windows 先停占用旧 jar 的 java 进程，否则 clean 可能文件锁失败）
@@ -521,12 +521,12 @@ mvn clean package
 # 产物：backend/target/product-warehouse-backend-0.21.0.jar
 
 # 认证助手（独立 Maven 模块；纯 Java 单测 + shaded jar）
-cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\auth-agent"
+cd "E:\DSH WorkState\Management Syetem\auth-agent"
 mvn clean package
 # 产物：auth-agent/target/pw-auth-agent.jar
 
 # 前端
-cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\frontend"
+cd "E:\DSH WorkState\Management Syetem\frontend"
 pnpm install --frozen-lockfile
 pnpm run build      # vue-tsc 类型检查 + vite build → dist/
 ```
@@ -539,7 +539,7 @@ pnpm run build      # vue-tsc 类型检查 + vite build → dist/
 ## 6. 容器化部署（可选，本机未重建 v0.8.0 及以后镜像）
 
 ```powershell
-cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem"
+cd "E:\DSH WorkState\Management Syetem"
 docker compose --profile full up -d --build --wait
 docker compose --profile full ps
 docker compose --profile full down      # 停止，保留数据卷
@@ -606,7 +606,7 @@ docker compose --profile full down      # 停止，保留数据卷
 
 `app.platform.mock-enabled`（`APP_PLATFORM_MOCK=true`）保持默认兼容；WECHAT 在「有稳定版凭据 + 启用中」时优先走官方商品同步，不依赖此开关。微信商品同步不新增前端环境变量；`VITE_PROXY_TARGET` 仍只决定 Vite 代理到的后端。
 
-Goods 素材（v0.10.0；默认相对后端工作目录为 `../Goods`，一键启动即项目根 `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\Goods`）：
+Goods 素材（v0.10.0；默认相对后端工作目录为 `../Goods`，一键启动即项目根 `E:\DSH WorkState\Management Syetem\Goods`）：
 
 | 变量 | 开发默认 | 说明 |
 | --- | --- | --- |

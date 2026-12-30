@@ -8,7 +8,7 @@
 ### 1.1 打开系统
 
 - **安装版**：双击桌面/开始菜单中的「产品仓库」；Windows 任务栏出现程序后，用浏览器打开 <http://127.0.0.1:5173/>。
-- **源码/开发版**：运行 `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\一键启动.exe -NoBrowser -NoPause`，等出现「启动成功」后打开上面的地址。
+- **源码/开发版**：运行 `E:\DSH WorkState\Management Syetem\一键启动.exe -NoBrowser -NoPause`，等出现「启动成功」后打开上面的地址。
 - 首次启动前需要本机 Docker 正常运行；一键启动会拉起 PostgreSQL 与 Redis。启动/停止及排错见第 9 节。
 
 ### 1.2 初始账号（仅管理员）
@@ -242,7 +242,7 @@
 
 - 双击 `ProductWarehouse-Setup-0.21.0.exe` 按向导安装，启动后访问 <http://127.0.0.1:5173/>。
 - 安装版需要本机 Docker Desktop 或兼容的 Docker daemon（含 Compose v2）来启动专属 PostgreSQL/Redis；目标机不需要另装 Java/Node。
-- 源码运行：`C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\一键启动.exe -NoBrowser -NoPause`；停止：`C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\一键启动.exe -Stop -NoPause`。日志在 `logs\one-click\`。
+- 源码运行：`E:\DSH WorkState\Management Syetem\一键启动.exe -NoBrowser -NoPause`；停止：`E:\DSH WorkState\Management Syetem\一键启动.exe -Stop -NoPause`。日志在 `logs\one-click\`。
 - 本次安装包只完成构建、哈希/manifest 与版本核对，**未重新执行整轮安装/卸载实机验收**。
 
 ---

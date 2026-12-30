@@ -6,7 +6,7 @@
 
 - 当前源码快照：**v0.21.0**，首次 Git 提交位于 `main` 分支。
 - 接手的原开发目录 `D:\Management Syetem` 此前没有 `.git`、提交、分支、标签或远端，因此不存在可直接迁移的旧版源码历史。本仓库不会把当前源码标记成旧版源码，也不会用旧版构建产物重建或伪造旧提交。
-- **2026-12-30 工作区迁移**：本地工作副本已从原 D 盘目录整体迁至 `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem`，Git 远端与提交历史保持不变；上句保留首次入库时的历史来源说明。
+- **2026-12-30 工作区迁移**：本地工作副本已从原 D 盘目录最终整体迁至 `E:\DSH WorkState\Management Syetem`，Git 远端与提交历史保持不变；上句保留首次入库时的历史来源说明。
 - 原项目保留的历史资料一并纳入基线：`docs/VERIFICATION_v0.8.0.md` 至 `VERIFICATION_v0.20.0.md`、`docs/WECHAT_KUAISHOU_WINDOW_PLUGIN_v0.18.0.md`、历史验证截图，以及 `README.md` 的版本沿革。
 - 旧版可执行产物放在 GitHub Releases，不写入 Git 对象库。各版本的 Release 标签指向同一个 v0.21.0 基线提交，仅用于归档该版本的构建包，**不代表对应版本的源码快照**。
 
