@@ -100,7 +100,7 @@ WechatShareImportDialog.vue「读取已打开的快手商品」
 
 ```powershell
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-  -File 'D:\Management Syetem\tools\wechat-kuaishou-reader\read-kuaishou-window.ps1' `
+  -File 'C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\tools\wechat-kuaishou-reader\read-kuaishou-window.ps1' `
   -OutputPath "$env:TEMP\ks-window.json" -WindowTitle '快手短视频' -ProcessName 'WeChatAppEx'
 ```
 

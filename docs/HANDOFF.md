@@ -1,21 +1,22 @@
-# 产品仓库管理系统 — 对话交接摘要（截至 2026-12-27，v0.21.0）
+# 产品仓库管理系统 — 对话交接摘要（截至 2026-12-27，v0.21.0；2026-12-30 迁入当前工作区）
 
 > 给新对话：先读本文件；再读 [VERIFICATION.md](VERIFICATION.md)（v0.21.0 当前）→ [USER_GUIDE.md](USER_GUIDE.md)（用户使用说明）→ [WECHAT_KUAISHOU_WINDOW_PLUGIN.md](WECHAT_KUAISHOU_WINDOW_PLUGIN.md)（插件说明，仍为 v0.19.0 实测）→ [README.md](../README.md) 顶部 → [ARCHITECTURE.md](ARCHITECTURE.md) 顶部 + §29 → [API_LIST.md](API_LIST.md) 顶部 + §18。历史归档只在追溯时看：`VERIFICATION_v0.20.0.md`、`_v0.19.0.md`、`_v0.18.0.md` 等；不要通读旧归档。
+>
+> **2026-12-30 目录迁移**：项目工作副本已整体迁至 `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem`。Git 仓库、本地数据、构建产物、Docker 命名卷与前端 278 个依赖联接点已随迁并核验。迁移后 `management-system` 的 `ms-*` 容器已从新目录重建，当前默认入口为 <http://127.0.0.1:8088/>；下文原有一键启动/5173 记录是源码开发版说明，Docker 开发栈的实际情况见本记录。本文活动路径已更新，`VERIFICATION_v*.md` 等历史归档保留旧路径原文。
 
 ## 0. 新对话启动提示词（可直接复制粘贴）
 
 ```text
 你是“产品仓库管理系统”的接手开发，继续上一轮开发。
 
-项目真实目录：D:\Management Syetem（注意拼写 Syetem）。当前默认工作目录可能是
-C:\Users\gwy20\Documents\deepseek-harness\default-workspace，但不要改那里的
-product-warehouse 骨架；真实项目在 D:\Management Syetem。
+项目真实目录：C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem（注意拼写 Syetem）。
+它在当前默认工作目录 C:\Users\gwy20\Documents\deepseek-harness\default-workspace 下；同级的 product-warehouse 只是旧骨架，不要改。
 
 请先按顺序读：
-1. D:\Management Syetem\docs\HANDOFF.md（本交接摘要）
-2. D:\Management Syetem\docs\VERIFICATION.md（当前 v0.21.0 验证）
-3. D:\Management Syetem\docs\USER_GUIDE.md（使用说明）
-4. D:\Management Syetem\docs\WECHAT_KUAISHOU_WINDOW_PLUGIN.md（插件说明）
+1. C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\docs\HANDOFF.md（本交接摘要）
+2. C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\docs\VERIFICATION.md（当前 v0.21.0 验证）
+3. C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\docs\USER_GUIDE.md（使用说明）
+4. C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\docs\WECHAT_KUAISHOU_WINDOW_PLUGIN.md（插件说明）
 需要时再看 README.md、ARCHITECTURE.md §29、API_LIST.md §18。
 不要读旧的 VERIFICATION_v*.md 归档，除非需要追溯。
 
@@ -23,7 +24,7 @@ product-warehouse 骨架；真实项目在 D:\Management Syetem。
 人员管理新增修改（姓名/可选重置密码）与删除（有下级/商品/店铺/发布任务依赖时保护）。
 旧默认库 5 个演示账号已一次性归并到 admin（5 商品、4 店铺保留）；新库只种 admin。
 后端 92 tests/26 类、E2E 9/9、smoke 8/8、安装包与使用说明/mdview 在同目录。
-服务通常 http://127.0.0.1:5173/（后端 8080）；若不通，执行 D:\Management Syetem\一键启动.exe -NoBrowser -NoPause。
+服务通常 http://127.0.0.1:5173/（后端 8080）；若不通，执行 C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\一键启动.exe -NoBrowser -NoPause。
 构建/测试前先看 HANDOFF.md 的内存注意事项。先确认服务与文档状态，然后等我的下一步需求；不要重做已完成内容。
 ```
 
@@ -31,11 +32,11 @@ product-warehouse 骨架；真实项目在 D:\Management Syetem。
 
 | 项 | 值 |
 | --- | --- |
-| 真实项目根 | `D:\Management Syetem`（拼写确为 **Syetem**，路径含空格，命令中要引号） |
-| 工作区默认 cwd | `C:\Users\gwy20\Documents\deepseek-harness\default-workspace`（仅临时分析；不要改其中的 `product-warehouse` 骨架） |
+| 真实项目根 | `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem`（拼写确为 **Syetem**，路径含空格，命令中要引号） |
+| 工作区默认 cwd | `C:\Users\gwy20\Documents\deepseek-harness\default-workspace`（真实项目已整体迁入其 `Management Syetem` 子目录；不要改同级的 `product-warehouse` 骨架） |
 | 当前版本 | **v0.21.0**（2026-12-27） |
-| 当前服务 | 前端 <http://127.0.0.1:5173/>，后端 <http://127.0.0.1:8080>；最终启动 PIDs 后端 **2416** / 前端 **1908**（19:55:07→19:55:22，14 秒）。会话切换后进程可能被回收；先查 `/actuator/info` 的 `app.version=0.21.0` |
-| 启动/停止 | `cd 'D:\Management Syetem'; .\一键启动.exe -NoBrowser -NoPause`（无窗口会阻塞到就绪，约 13–16 秒）；停止 `.\一键启动.exe -Stop -NoPause`（只停后端/前端，DB/Redis 保留） |
+| 当前服务 | 迁移后本地 Docker Compose `full` 栈：前端 <http://127.0.0.1:8088/>；后端/PostgreSQL/Redis 只映射容器网络或本机 15432/16379。源码一键启动方式使用前端 5173 / 后端 8080；会话切换后进程或容器可能变化，先核对入口与 `/actuator/info` 的 `app.version=0.21.0` |
+| 启动/停止 | `cd 'C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem'; .\一键启动.exe -NoBrowser -NoPause`（无窗口会阻塞到就绪，约 13–16 秒）；停止 `.\一键启动.exe -Stop -NoPause`（只停后端/前端，DB/Redis 保留） |
 | 健康/版本 | `GET http://127.0.0.1:8080/actuator/health`、`GET /actuator/info` → `app.version` |
 | 登录 | **当前默认库唯一账号 `admin` / 密码 `123456`**（角色 ADMIN、显示名系统管理员、受保护）。旧默认密码 `Admin@123456` 已失效。角色定义仍为 ADMIN/SUPERVISOR/TEAM_LEAD/MEMBER，供 admin 新建下级使用；没有注册入口 |
 | 数据库 | PostgreSQL 16 `127.0.0.1:15432/management_system`（`pw_admin`，密码在 `.env`，勿写出来）；Redis 16379（`.env` 端口/密码）。Docker WSL；容器 `ms-postgres`、`ms-redis` |
@@ -86,7 +87,7 @@ product-warehouse 骨架；真实项目在 D:\Management Syetem。
 - 最终前端：`logs/verification/frontend-v021-build.log` exit0，**1759 modules / 8.65s**；`LoginView-M_U2fOF8.js`8.56kB、`UsersView-DiB4N1op.js`17.79kB、`ProductsView-CWOTyVpd.js`193.67kB、入口 `index-tzCHprP8.js`1,132.02kB(gzip376.25)、`UsersView-1Iwdt9BV.css`5.84kB、`LoginView-CP59XDlj.css`9.39kB；仅既有 chunk>500kB warning。
 - 安装包：`dist/installer/ProductWarehouse-Setup-0.21.0.exe` **118,794,680 B**，SHA-256 `8277f8df13b73f854230d8c338c314af4a56a353d7956c138c25ff279db2d3c7`；manifest version0.21.0 / bytes118794680 / stagedPayloadBytes226,412,884 / builtAtUtc2026-12-27T03:54:45.8861419Z；EXE ProductVersion0.21.0；`installer-v021-build.log`。**仅构建/哈希/manifest核对，未安装交互验收/安装副本内功能未实跑**。
 
-## 4. 关键证据/日志（路径相对 `D:\Management Syetem`）
+## 4. 关键证据/日志（路径相对 `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem`）
 
 - **全量后端**：`logs/verification/backend-v021-test.log` — `mvn -B test` **92 tests / 26 类，0 failures / 0 errors / 0 skipped，BUILD SUCCESS，Total time 01:02 min**。聚焦 `v021-user-focused-test.log`（UserManagement 2 + HierarchyDistribution 3 通过）。新增 `backend/src/test/java/com/productwarehouse/UserManagementIntegrationTest.java`。
 - **性能/复制本地（v0.20 仍生效）**：`backend-v020-test.log`、`perf-v020-baseline-test.log`、`perf-v020-after-projection-test.log`；列表优化基线→结果 实体1068→18、集合52→2、中位70.0→40.5ms（单机隔离夹具，不代表生产 P50/吞吐）；本版未改商品列表/复制代码。
@@ -101,19 +102,19 @@ product-warehouse 骨架；真实项目在 D:\Management Syetem。
 
 - **Maven 测试/打包先停默认服务**：
   ```powershell
-  Set-Location 'D:\Management Syetem'
+  Set-Location 'C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem'
   .\一键启动.exe -Stop -NoPause
-  Set-Location 'D:\Management Syetem\backend'
+  Set-Location 'C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\backend'
   $env:JAVA_HOME='E:\JDK\Java 21'
   $env:MAVEN_OPTS='-Xms64m -Xmx640m'
   & 'D:\dev-tools\apache-maven-3.9.16\bin\mvn.cmd' -B test
   & 'D:\dev-tools\apache-maven-3.9.16\bin\mvn.cmd' -B -DskipTests package
   ```
   测试用 `management_system_test`（test profile 里 `seed-demo-team: true`，保留六账号夹具）；**`application-test.yml` 不在可执行 jar 中**，不要用 jar + 仅 `--spring.profiles.active=test` 误以为在测试库。手动空库/测试库实例需用环境变量 `SPRING_DATASOURCE_URL/USERNAME/PASSWORD` 或显式 `--spring.datasource.*`（见 VERIFICATION §4.2），并 `--app.wechat.sync-worker-enabled=false --app.wechat.sync-mode=SYNC --app.publish.worker-enabled=false --app.goods.download-enabled=false`。测试库现有历史数据多，不要清掉默认库。
-- **前端**：`Set-Location 'D:\Management Syetem\frontend'; $env:NODE_OPTIONS='--max-old-space-size=1536'; pnpm.cmd run build`（1759 modules，约8–10s；最终日志 `frontend-v021-build.log`）。Vite dev 读取 `frontend/src` 为默认运行（构建用于安装包/最终产物）。
+- **前端**：`Set-Location 'C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\frontend'; $env:NODE_OPTIONS='--max-old-space-size=1536'; pnpm.cmd run build`（1759 modules，约8–10s；最终日志 `frontend-v021-build.log`）。Vite dev 读取 `frontend/src` 为默认运行（构建用于安装包/最终产物）。
 - **安装包（单独运行、停服务、低内存）**：
   ```powershell
-  Set-Location 'D:\Management Syetem'
+  Set-Location 'C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem'
   .\一键启动.exe -Stop -NoPause
   $env:JAVA_TOOL_OPTIONS='-Xmx256m -XX:ReservedCodeCacheSize=64m'
   powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 *> .\logs\verification\installer-v021-build.log

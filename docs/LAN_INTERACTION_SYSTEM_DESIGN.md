@@ -5,7 +5,7 @@
 > | 项目 | 值 |
 > | --- | --- |
 > | 文档状态 | **设计基线 `v0.5.0-draft` + 实现状态说明**。v0.8.0 已按本设计落地首版可运行 PW-LAN 闭环（见下方「实现对照」与 [v0.8.0 验收归档](./VERIFICATION_v0.8.0.md)）；主体章节保留设计期原文，用于解释动机、边界和后续扩展，**不表示下文每一项都已实现** |
-> | 适用基线 | 当前 `D:\Management Syetem` 仓库模板（Spring Boot 3.5 / Java 21 / PostgreSQL 16 / Vue 3 / Element Plus） |
+> | 适用基线 | 当前 `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem` 仓库模板（Spring Boot 3.5 / Java 21 / PostgreSQL 16 / Vue 3 / Element Plus） |
 > | 参考输入 | 用户 2026-12-22 提供的分享：<https://chat.deepseek.com/share/qqbesqg6kms3gfuyx2>（同一网络设备分组、本地服务器场景下的信息同步）及本轮需求描述 |
 > | 设计日期 | 2026-12-22 |
 
@@ -170,7 +170,7 @@ flowchart TD
 **启动细节：**
 
 1. **标记与版本化**：`state.json` 记录 `agentVersion`、`nodeId`、`networkId`（未入网为空）、`installedAt`。升级时保留身份目录，只替换程序与清单；降级默认拒绝，除非先撤销节点并备份。
-2. **原子部署**：先写临时文件 → 校验哈希 → 同卷重命名；写到 `%LOCALAPPDATA%\ProductWarehouse\AuthAgent\`（Windows）、`~/.local/share/product-warehouse/auth-agent/`（Linux）、`~/Library/Application Support/ProductWarehouse/AuthAgent/`（macOS）。业务数据可仍在现有 `D:\Management Syetem` / 数据目录，不强迫与安装目录同盘。
+2. **原子部署**：先写临时文件 → 校验哈希 → 同卷重命名；写到 `%LOCALAPPDATA%\ProductWarehouse\AuthAgent\`（Windows）、`~/.local/share/product-warehouse/auth-agent/`（Linux）、`~/Library/Application Support/ProductWarehouse/AuthAgent/`（macOS）。业务数据可仍在现有 `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem` / 数据目录，不强迫与安装目录同盘。
 3. **自启动**：Windows 用 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`（或每用户计划任务，开机后登录触发）；Linux 用 `~/.config/systemd/user/pw-auth-agent.service` + `systemctl --user enable`；macOS 用 LaunchAgent plist。卸载时移除启动项并经用户确认是否撤销节点、清除密钥。
 4. **密钥生成**：节点密钥对在本机生成，私钥写入 OS 密钥库（Windows DPAPI/CNG、macOS Keychain、Linux Secret Service/受限权限文件作为降级）。不经过网络、不写入日志、不在主业务数据库中。认证助手只保存引用；明文私钥只在进程内存短时存在。
 5. **回环控制口**：每次安装生成 256 位随机 IPC 令牌，存入仅当前用户可读的受限文件（Windows ACL / POSIX `0600`）。主后端调用认证助手时使用 `Authorization: Agent <token>` + 回环 HTTPS（开发期可自签本地证书并 pin 指纹）。其他本机进程拿不到令牌就不能开户、签名或修改网络设置。

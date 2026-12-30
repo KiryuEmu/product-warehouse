@@ -62,7 +62,7 @@
 重新构建（已存在编译好的 jar、前端 dist、runtime 图标等时）：
 
 ```powershell
-cd 'D:\Management Syetem'
+cd 'C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem'
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -KeepStage
 ```
 
@@ -79,7 +79,7 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-
 在 PowerShell 中，静默安装的 `/D=` 必须放最后且是原始路径（工具层若传数组可能被错误分词）：
 
 ```powershell
-$setup = 'D:\Management Syetem\dist\installer\ProductWarehouse-Setup-0.19.0.exe'
+$setup = 'C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem\dist\installer\ProductWarehouse-Setup-0.19.0.exe'
 $target = "$env:LOCALAPPDATA\Programs\ProductWarehouse"
 Start-Process -FilePath $setup -ArgumentList "/S /D=$target" -Wait -PassThru
 ```

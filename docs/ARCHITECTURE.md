@@ -343,7 +343,7 @@ frontend/src
 ### 10.1 本机开发
 
 ```powershell
-cd "D:\Management Syetem"
+cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem"
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-infra.ps1    # 确保 WSL Docker 引擎、postgres+redis 健康
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dev-backend.ps1    # 宿主 8080 后端
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dev-frontend.ps1   # 宿主 5173 Vite
@@ -358,7 +358,7 @@ mvn -f backend\pom.xml test
 ### 10.2 全容器栈
 
 ```powershell
-cd "D:\Management Syetem"
+cd "C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem"
 docker compose --profile full up -d --build --wait
 docker compose --profile full ps
 docker compose --profile full logs -f backend

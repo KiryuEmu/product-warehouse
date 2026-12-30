@@ -234,7 +234,7 @@ v0.18.0 / v0.19.0 打通了“微信文件传输助手打开的真实快手商�
 3. 首次启动后，用浏览器打开 `http://127.0.0.1:5173/`（默认前端；后端为 `http://127.0.0.1:8080/`）。
 4. 初始只有 `admin`，密码 `123456`。登录页不再有演示账号快捷登录，也不预填用户名 / 密码。
 
-**源码 / 开发版（项目目录 `D:\Management Syetem`）**
+**源码 / 开发版（项目目录 `C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem`）**
 
 ```powershell
 # 启动 PostgreSQL / Redis、后端并打开前端；不自动开浏览器
@@ -511,7 +511,7 @@ v0.18.0 / v0.19.0 打通了“微信文件传输助手打开的真实快手商�
 ### 7.2 源码 / 构建常用入口
 
 ```powershell
-Set-Location 'D:\Management Syetem'
+Set-Location 'C:\Users\gwy20\Documents\deepseek-harness\default-workspace\Management Syetem'
 
 # 启动（源码模式）
 .\一键启动.exe -NoBrowser -NoPause
