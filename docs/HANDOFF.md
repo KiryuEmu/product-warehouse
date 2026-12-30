@@ -2,7 +2,7 @@
 
 > 给新对话：先读本文件；再读 [VERIFICATION.md](VERIFICATION.md)（v0.21.1 当前）→ [USER_GUIDE.md](USER_GUIDE.md)（用户使用说明）→ [WECHAT_KUAISHOU_WINDOW_PLUGIN.md](WECHAT_KUAISHOU_WINDOW_PLUGIN.md)（插件说明，仍为 v0.19.0 实测）→ [README.md](../README.md) 顶部 → [ARCHITECTURE.md](ARCHITECTURE.md) 顶部 + §29 → [API_LIST.md](API_LIST.md) 顶部 + §18。历史归档只在追溯时看：`VERIFICATION_v0.21.0.md`、`VERIFICATION_v0.20.0.md`、`_v0.19.0.md`、`_v0.18.0.md` 等；不要通读旧归档。
 >
-> **2026-12-30 v0.21.1 桌面启动热修（当前）**：修复 Windows 图形启动器（`/target:winexe` 无控制台）设置 `Console.Title` 抛 `IOException` 导致双击桌面快捷方式无反应。仅启动器、版本号和相应说明变化，业务代码、接口、数据库均未改。已在本机安装目录 `E:\ProductWarehouse` 用同次构建产物更新并实测：仓库自带 JRE/Node 启动后端/前端，前端 200、健康 UP、`app.version=0.21.1`，`.env`/数据/日志保留。**本构建环境的 NSIS 向导写入目标 exe 失败（旧 v0.21.0 同样），所以本轮没有完成标准向导覆盖/卸载验收，实际安装是等价产物更新；详见当前 VERIFICATION 的边界说明。**
+> **2026-12-30 v0.21.1 桌面启动热修（当前）**：修复 Windows 图形启动器（`/target:winexe` 无控制台）设置 `Console.Title` 抛 `IOException` 导致双击桌面快捷方式无反应。仅启动器、版本号和相应说明变化，业务代码、接口、数据库均未改。已在本机原安装目录 `E:\ProductWarehouse` 完成**真实标准 NSIS `/S` 静默覆盖**（从短 ASCII 本地路径的原包副本执行，exit 0），随后从桌面快捷方式无控制台启动安装根官方启动器；自带 JRE/Node 就绪，前端 200、健康 UP、`app.version=0.21.1`，Chrome 可见工作概览/v0.21.1，`.env` 与原数据库卷/日志保留。之前图形向导/深路径写入失败的排障记录仍保留，交互向导未重测，不能声称卸载/整轮业务 E2E 已过；详见当前 VERIFICATION §4 与证据 `logs/verification/v0211-nsis-install-evidence.json`。
 >
 > **2026-12-30 目录迁移（最终位置）**：项目工作副本已整体迁至 `E:\DSH WorkState\Management Syetem`，这是当前唯一保留的本地工作副本。Git 仓库、本地数据、构建产物、Docker 命名卷与前端依赖已随迁；源与目标的文件哈希、Git 基线已核验，前端依赖已按锁文件刷新并构建成功。`management-system` 的 `ms-*` 容器从新目录启动，当前入口为 <http://127.0.0.1:8088/>；下文一键启动/5173 记录是源码开发版说明，Docker 开发栈的实际情况见本记录。本文活动路径已更新，`VERIFICATION_v*.md` 等历史归档保留旧路径原文。
 
@@ -24,7 +24,7 @@
 
 当前版本 v0.21.1：修复 Windows 图形启动器在无控制台设置 Console.Title 抛 IOException 导致安装版桌面快捷方式无反应。
 业务基线与 v0.21.0 相同：单机默认仅 admin / 123456、登录页无快捷登录/预填、人员管理可编辑/重置密码/删除、旧演示账号已一次性归并。
-v0.21.1 后端 92 tests/26 类通过，前端 1759 modules 构建成功；实际安装目录 E:\ProductWarehouse 已运行后端 0.21.1 并打开登录页。
+v0.21.1 后端 92 tests/26 类通过，前端 1759 modules 构建成功；官方安装包已在本机完成标准 NSIS 静默覆盖，从桌面快捷方式实际启动自带 JRE/Node，后端 0.21.1、健康 UP，Chrome 可见 v0.21.1。
 开发 Docker 栈入口 http://127.0.0.1:8088/；已安装版入口 http://127.0.0.1:5173/（后端 8080）。源码一键启动：E:\DSH WorkState\Management Syetem\一键启动.exe -NoBrowser -NoPause。
 构建/测试前先看 HANDOFF.md 的内存注意事项。先确认服务与文档状态，然后等我的下一步需求；不要重做已完成内容。
 ```
@@ -53,7 +53,7 @@ v0.21.1 后端 92 tests/26 类通过，前端 1759 modules 构建成功；实际
 - 后端 `com.productwarehouse` 模块化单体 Spring Boot 3.5 / Java 21 / Maven；前端 Vue 3.5 + Vite + TypeScript + Element Plus + Pinia；`auth-agent` 独立认证助手；`tools/` 桌面插件脚本；`Goods/` 采集媒体目录。
 - 用户偏好：实际完成并测试，不只给方案；中文回复；**下载媒体要原始 CDN 原文件，不要转码/修改版**；审批 never ask；U 盘物理密钥+程序自加密、GitHub 集成继续预留。
 - 近期版本（越上越新）：
-  - **v0.21.1（当前）**：Windows 安装版图形启动器热修（无控制台保护 `Console.Title`、异常不再中止启动）；业务功能/接口/数据库不变。92 tests/26 类、前端构建通过、安装副本真实启动并登录页可见 v0.21.1；见当前 `VERIFICATION.md`。
+  - **v0.21.1（当前）**：Windows 安装版图形启动器热修（无控制台保护 `Console.Title`、异常不再中止启动）；业务功能/接口/数据库不变。92 tests/26 类、前端构建通过；官方安装包完成标准 NSIS `/S` 静默覆盖，桌面快捷方式真实启动自带运行时、健康 UP、Chrome 可见 v0.21.1；见当前 `VERIFICATION.md`。
   - **v0.21.0（功能基线）**：登录页去快捷登录/预填；默认唯一 admin/123456；旧 5 演示账号一次性归并 admin（保留商品/店铺）；用户可修改姓名/重置密码/删除（含依赖保护）；新增完整 Markdown 使用说明；同目录交付 mdview 2.0.45。92 tests/26 类、E2E9/9、smoke8/8；见归档 `VERIFICATION_v0.21.0.md`。
   - **v0.20.0**：下发商品「复制本地」可编辑；商品列表摘要投影 + SKU 聚合（实体加载 1068→18，中位 70.0→40.5ms）；接口62；归档 `VERIFICATION_v0.20.0.md`。
   - **v0.19.0**：窗口媒体抓取（主图9/详情11/视频1，Goods 21文件，21/21 SHA一致）；插件文档仍为 v0.19.0 当前实测；归档 `VERIFICATION_v0.19.0.md`。
@@ -68,8 +68,8 @@ v0.21.1 后端 92 tests/26 类通过，前端 1759 modules 构建成功；实际
 - **后端测试**：`logs/verification/backend-v0211-test.log`：`mvn -B test`，**92 tests / 26 类，0 failures / 0 errors / 0 skipped，BUILD SUCCESS**，Total time 00:48.685s。未新增业务测试（不改业务逻辑）；前端 `logs/verification/frontend-v0211-build.log`：**1759 modules / built in 6.87s**，仅有既有 chunk 提示。
 - **JAR**：`backend/target/product-warehouse-backend-0.21.1.jar` **69,293,839 B**，SHA-256 `fdc15daebb36c04801a800b1f0a58b6d7feb1712b228b864488264e410691cee`；`backend-v0211-package.log`。旧 0.21.0 jar 仍在 target 作历史。
 - **安装包**：`dist/installer/ProductWarehouse-Setup-0.21.1.exe` **118,802,578 B（约113.3MiB）**，SHA-256 `185b370693da272acde79ebaf143138b7d18956622c3e10d389c41a94cb621bb`，PE ProductName产品仓库管理系统、ProductVersion/FileVersion 0.21.1；`.sha256`、manifest（bytes同上、stagedPayloadBytes226,413,324、builtAtUtc2026-12-30T11:54:13.0660705Z）三方一致。`logs/verification/installer-v0211-build.log` exit0。v0.21.0 及更早安装包仍保留在目录中作历史，不覆盖。
-- **实际安装/实测（重要）**：因本 DSH 桌面/服务上下文的标准 NSIS 向导（v0.21.1 和旧 v0.21.0 都一样）无法写入任何目标目录的 `ProductWarehouse.exe`，最终直接把同次构建的 `ProductWarehouse.exe`（csc用当前源码编译，25,600B，SHA-256 `da71785f7ddf2a8c44b89f8ee8cea8cddd968b457af2580f91a470aa63b1e4f3`）、v0.21.1 jar、新 `frontend/dist`（30文件、与源0差异）、README/VERSION同步到 `E:\ProductWarehouse`；注册表 `HKCU:\Software\ProductWarehouse` 与卸载项 DisplayVersion→0.21.1。保留 `.env`（1,569B，SHA-256 `b070ec35c0642095cf72e10eb2a8f1d04057966ab34fd287050fd7aff461a2d8`）、data、logs、专属Docker卷和 runtime（176文件155,066,200B）；原0.21.0启动器/jar/前端备份在 `E:\DSH WorkState\v0211-overlay-backup`。详见当前 VERIFICATION 与 `logs/verification/v0211-installed-runtime-evidence.json`。
-- **启动实测**：用桌面程序同一路径 `E:\ProductWarehouse\ProductWarehouse.exe`（CUA getApp）无参数启动；安装根 `logs\launcher.log` 新记录 `2026-12-30 20:05:17 [INFO] READY v0.21.1: http://127.0.0.1:5173/ (backend 17008, frontend 24084)`。当前 Java/Node 确从 `E:\ProductWarehouse\runtime\jre\bin\java.exe`、`runtime\node\node.exe` 运行；前端 GET HTTP200 标题产品仓库，`GET http://127.0.0.1:8080/actuator/health` HTTP200 `{"status":"UP"}`，`/actuator/info` HTTP200 `app.version=0.21.1`，无 token `/api/products` 401 符合鉴权。Chrome 打开登录页显示 v0.21.1，截图 `docs/screenshots/v0.21.1-installed-desktop-login.png`。普通 Windows 安装向导的完整覆盖/卸载验收未完成，不能把 overlay 实测写成向导回归通过。
+- **实装过程（最终成功路径）**：最初从较深原路径运行图形向导遇到 TEMP/目标 exe 写入失败，曾用同次构建产物手工等价覆盖恢复（官方手工编译启动器探针 SHA-256 `da71785f…e4f3`；该手工产物不是最终交付件）。随后把原安装包（SHA-256 `185b…21bb`）复制为短 ASCII 路径 `E:\PWSetup-v0211-test.exe`，在旧版 Java/Node 已停止状态执行 `Start-Process ... -ArgumentList '/S' -PassThru`，**标准 NSIS 安装器 exit 0**：20:46:53/54 停止旧前端/后端并替换安装根官方启动器（25,600B，SHA-256 `772cff26…71f187`）、v0.21.1 JAR、30 文件前端、内置 runtime、脚本；HKCU Version/卸载项 DisplayVersion 均 0.21.1，桌面/开始菜单快捷方式由安装器生成。测试复制件已删除，交付 exe 未变。
+- **数据保留/启动实测**：安装后 `.env` 仍 1,569B、SHA-256 `b070ec35…a2d8`、最后修改19:42:19；安装版 `product-warehouse-installed` 的 PostgreSQL/Redis 仍 healthy，数据库卷 `product-warehouse-installed_pgdata`，Flyway 最大成功版本9，`sys_user=1`、业务表当时为空。标准安装后从停止状态于20:47:34运行桌面快捷方式「产品仓库」，官方启动器 PID8556 拉起服务后退出；安装根 `logs/launcher.log`：`2026-12-30 20:47:46 [INFO] READY v0.21.1: http://127.0.0.1:5173/ (backend 16528, frontend 14968)`。实际 Java/Node 来自 `E:\ProductWarehouse\runtime\jre\bin\java.exe` 与 `runtime\node\node.exe`；前端200标题产品仓库，health 200 UP，info `app.version=0.21.1`，无 token `/api/products` 401；Chrome 为工作概览、admin、侧栏 v0.21.1。证据 `logs/verification/v0211-nsis-install-evidence.json` 与 `v0211-nsis-installed-dashboard.webp`；手工阶段旧证据仍在 `v0211-installed-runtime-evidence.json`。未再验证交互向导、卸载/重装、安装版内整轮业务 E2E。
 
 ### 3.1 登录页与单管理员（已验证）
 
@@ -102,7 +102,7 @@ v0.21.1 后端 92 tests/26 类通过，前端 1759 modules 构建成功；实际
 
 ## 4. 关键证据/日志（路径相对 `E:\DSH WorkState\Management Syetem`）
 
-- **当前 v0.21.1 热修证据**：`logs/verification/backend-v0211-test.log`（92 tests/26 类通过）、`frontend-v0211-build.log`（1759 modules）、`backend-v0211-package.log`、`installer-v0211-build.log`；`v0211-installed-runtime-evidence.json`（安装版本、启动器/JAR/安装包哈希、前后端健康、安装目录真实进程/文件对比）、`docs/screenshots/v0.21.1-installed-desktop-login.png`；`E:\ProductWarehouse\logs\launcher.log` 20:05:17 `READY v0.21.1`，`.env`哈希与备份均见§3.0。完整报告当前 `VERIFICATION.md`；旧 v0.21.0 归档 `VERIFICATION_v0.21.0.md`。
+- **当前 v0.21.1 热修证据**：`logs/verification/backend-v0211-test.log`（92 tests/26 类通过）、`frontend-v0211-build.log`（1759 modules）、`backend-v0211-package.log`、`installer-v0211-build.log`；`v0211-nsis-install-evidence.json` + `v0211-nsis-installed-dashboard.webp`（标准 `/S` 静默覆盖、官方exe/JAR哈希、保留的 `.env`/Docker/数据库、从桌面快捷方式真实重启与HTTP/Chrome证据）；`v0211-installed-runtime-evidence.json` + `docs/screenshots/v0.21.1-installed-desktop-login.png`（更早的手工等价更新阶段）；`E:\ProductWarehouse\logs\launcher.log` 最终就绪 `20:47:46 READY v0.21.1`。完整报告当前 `VERIFICATION.md`；旧 v0.21.0 归档 `VERIFICATION_v0.21.0.md`。
 - **全量后端**：`logs/verification/backend-v021-test.log` — `mvn -B test` **92 tests / 26 类，0 failures / 0 errors / 0 skipped，BUILD SUCCESS，Total time 01:02 min**。聚焦 `v021-user-focused-test.log`（UserManagement 2 + HierarchyDistribution 3 通过）。新增 `backend/src/test/java/com/productwarehouse/UserManagementIntegrationTest.java`。
 - **性能/复制本地（v0.20 仍生效）**：`backend-v020-test.log`、`perf-v020-baseline-test.log`、`perf-v020-after-projection-test.log`；列表优化基线→结果 实体1068→18、集合52→2、中位70.0→40.5ms（单机隔离夹具，不代表生产 P50/吞吐）；本版未改商品列表/复制代码。
 - **默认库升级/备份**：`logs/backup/management_system-before-v0.21.0.dump` 68,543B sha c043f39a…e6cf43（pg_dump -Fc，pg_restore -l 可读）；`logs/one-click/backend.out.log` 首次升级有 `Consolidated 5 legacy demo accounts into admin...`。`runtime-v021-smoke.mjs/json`：**8/8**（health UP/version0.21/front200/旧密码401/新密码200/用户仅admin/商品店铺归管理员/dashboard）。`v021-fresh-seedcheck.json`（空库只种 admin）、`v021-restart-persistence.json`（新用户跨重启保留）。`v021-seedcheck-backend.out.log` 为空库测试日志（临时库已 drop）。
@@ -144,7 +144,7 @@ v0.21.1 后端 92 tests/26 类通过，前端 1759 modules 构建成功；实际
 - **用户修改/删除**：仅单机模式；用户名/角色/直属上级/归属不可改；密码重置后已发 JWT 到期前仍可能有效（无黑名单/即时吊销）；删除只允许无下级/商品/店铺/发布任务，不提供一键转移；`network_account` 等隐式级联依赖未在真实网络模式验证；网络模式两个新方法400，原网络账号目录“只填用户名”列表保留（不自动登录/不填密码）。
 - **微信小店 API**：用户指南按官方文档描述取得 AppID/AppSecret 的路径（微信小店后台→服务市场→经营工具→自研）；本轮未用真实凭据联网验证/未申请权限，实际后台名/流程以微信为准。AppSecret/access_token 加密不回显既有功能未改。系统不签发密钥、不绕审核/IP白名单。
 - **mdview**：官网 2.0.45 下载包实际 SHA 与官网公示不一致（页面仍旧v2.0.36标题），NotSigned，仅从官网链接获取并经 Defender 扫描未发现威胁；未运行/未安装，不保证供应链绝对可信；严格场景改用官网 Microsoft Store 签名版/GitHub 官方核对。
-- **v0.21.1 安装验收边界**：已实际用同次构建产物更新 `E:\ProductWarehouse` 并运行验证，旧 `.env`/data/logs/卷保留；但 **NSIS 向导在本 DSH 上下文旧包、新包都不能写入目标 `ProductWarehouse.exe`**，所以标准向导的完整覆盖/卸载、安装版内 Docker 冷启动/新用户 CRUD/说明与 mdview 打开均**未**在该向导路径验收。不能宣称“标准安装包覆盖已全通过”。旁置说明/mdview 不打包 NSIS，build-installer 不会拷贝/更新它们。
+- **v0.21.1 安装验收边界**：官方安装包已在本机用短本地路径副本完成真实标准 NSIS `/S` 静默覆盖并重启通过，`.env`/数据库卷/日志保留；但之前交互向导在本机上下文的写入失败未重测，卸载/重装恢复、干净新机、安装版内全部业务 CRUD/说明与 mdview 打开未重跑。不能把 `/S` 静默覆盖通过写成“交互向导/卸载全通过”。其他设备若双击向导受阻，按 INSTALLER §5.4 复制到简单本地短路径并核对哈希后重试，以 `logs\launcher.log` 的 `READY v0.21.1` 和后端健康为准。旁置说明/mdview 不打包 NSIS。
 - **未重跑**：v0.20 复制本地浏览器 E2E、v0.19 真实微信窗口媒体 E2E、v0.17 纯文字 UI 回归等；这些旧代码未改，后端92例全通过提供回归。未对 mdview 逐项渲染指南做图/表审美验证（纯Markdown）。未做安装版里 Docker 冷启动/权限测试。
 - 旧插件/媒体边界仍如 `WECHAT_KUAISHOU_WINDOW_PLUGIN.md`；默认库现有微信凭据是否真实可用未在本轮验收；不要新写默认库商品以触发外部微信同步。
 

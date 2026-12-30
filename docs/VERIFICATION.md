@@ -26,25 +26,27 @@
 | `backend/target/product-warehouse-backend-0.21.1.jar` | 69,293,839 B；SHA-256 `fdc15daebb36c04801a800b1f0a58b6d7feb1712b228b864488264e410691cee` |
 | `dist/installer/ProductWarehouse-Setup-0.21.1.exe` | **118,802,578 B（约 113.3 MiB）**；SHA-256 `185b370693da272acde79ebaf143138b7d18956622c3e10d389c41a94cb621bb` |
 | `ProductWarehouse-Setup-0.21.1.exe.sha256` / `ProductWarehouse-Setup-manifest.json` | `.sha256` 与实测哈希一致；manifest version `0.21.1`、bytes `118802578`、stagedPayloadBytes `226413324`、builtAtUtc `2026-12-30T11:54:13Z`，与实测 exe 哈希/大小一致 |
-| 图形启动器（安装根 `ProductWarehouse.exe`） | 由当前 `launcher/OneClickLauncher.cs` 编译，**25,600 B**；SHA-256 `da71785f7ddf2a8c44b89f8ee8cea8cddd968b457af2580f91a470aa63b1e4f3` |
+| 图形启动器（安装根 `ProductWarehouse.exe`） | 安装包携带的当前 `launcher/OneClickLauncher.cs` 编译产物，**25,600 B**；SHA-256 `772cff26294cb5ef3966cdb5dd892b73677d2f2b0e8dfd53c9be8b17be71f187` |
 
 安装包未进行代码签名。旧版本安装包（0.20.0 及更早）原样保留作历史，不重写其归档记录。
 
 ## 4. 实装运行验证
 
-### 4.1 更新方式与限制（必须如实说明）
+### 4.1 真实覆盖安装与之前排障（必须如实说明）
 
-在本机原安装目录 **`E:\ProductWarehouse`**（原 v0.21.0）更新为 v0.21.1 后实测。标准的 NSIS 图形向导在该 DSH 宿主机上下文**没有完成**：向导能启动，但写入目标 `E:\ProductWarehouse\ProductWarehouse.exe` 时持续提示“无法打开要写入的文件”；设置独立 TEMP 目录排除了 NSIS 临时目录问题；手动向导、不同目标（新/旧目录）以及**旧的 v0.21.0 安装包**均出现同一表现。构建出的标准安装包本身已完整构建并通过哈希/manifest/PE 版本核对。
+在本机原安装目录 **`E:\ProductWarehouse`**（原 v0.21.0）更新为 v0.21.1 后实测。最初的静默尝试、图形向导从较深原路径启动时曾遇到“无法打开要写入的文件”或 TEMP 写入错误；当时手工把同次构建产物覆盖到原目录，先恢复了桌面启动。该手工阶段的结构化证据保留在 [v0211-installed-runtime-evidence.json](../logs/verification/v0211-installed-runtime-evidence.json)，不能单独当作标准安装器通过。
 
-为恢复本机桌面使用，最终把**同次构建产物**覆盖到原安装目录：图形启动器、v0.21.1 JAR、`frontend/dist`（30 文件，逐文件 SHA-256 与源码构建产物一致）、`README`（与根 README 同哈希）和 `VERSION`；`HKCU:\Software\ProductWarehouse` 的 Version 与卸载项 DisplayVersion 更新为 `0.21.1`。这属于**等价产物更新**，不是“NSIS 向导覆盖验收通过”。原启动器/JAR/旧前端与旧说明备份在 `E:\DSH WorkState\v0211-overlay-backup`。不要据此声称已做完整的新机向导安装、标准卸载或安装版内全部 CRUD 交互验收。
+**后续已打通并实测标准 NSIS 安装包。** 2026-12-30 把原始 `ProductWarehouse-Setup-0.21.1.exe`（原哈希 `185b…21bb` 不变）复制到短 ASCII 本地路径 `E:\PWSetup-v0211-test.exe`，从新旧前后端已停止状态执行 `Start-Process E:\PWSetup-v0211-test.exe -ArgumentList '/S' -PassThru`，安装器退出码 **0**。`E:\ProductWarehouse\logs\launcher.log` 记录安装器于 20:46:53 停止旧前端、20:46:54 停止旧后端，随后实际替换程序文件；安装后注册表 `HKCU:\Software\ProductWarehouse` 的 Version、卸载项 DisplayVersion 均为 `0.21.1`，桌面/开始菜单快捷方式指向安装根 `ProductWarehouse.exe`，停止快捷方式带 `-Stop`。安装根现为 **NSIS 安装的官方 v0.21.1 启动器**（25,600 B，SHA-256 `772cff…f187`）、v0.21.1 JAR、新的 30 个前端文件与新脚本；`app`、`frontend`、`runtime`、`server`、`scripts` 均已由安装器覆盖。测试复制件已删除，原交付 exe 未改。
+
+这次成功的是**短本地路径上的标准 NSIS `/S` 静默覆盖安装**；之前图形向导写入失败的记录仍保留为环境排障事实，不能反过来声称交互向导已通过，也不能无依据把失败归因于某一项环境因素。其他设备优先使用原包直接运行 v0.21.1；若双击或向导受阻，可按 [INSTALLER.md](INSTALLER.md) §5.4 将原包复制到简单的本地短路径并核对哈希后重试。
 
 ### 4.2 保留项与真实启动结果
 
-- 保留 `.env`（**1,569 B**，SHA-256 `b070ec35c0642095cf72e10eb2a8f1d04057966ab34fd287050fd7aff461a2d8`）、`data`、原安装 `logs`、专属 Docker 卷与 `runtime`（**176 文件 / 155,066,200 字节**）。安装版容器项目为 `product-warehouse-installed`（PostgreSQL 25432、Redis 26379），检查时 healthy；不要与源码开发 Docker 栈（8088 前端，`ms-*` 容器）混淆。
-- 通过实际安装根 `E:\ProductWarehouse\ProductWarehouse.exe` 无参数启动；`E:\ProductWarehouse\logs\launcher.log` 新记录：`2026-12-30 20:05:17 [INFO] READY v0.21.1: http://127.0.0.1:5173/ (backend 17008, frontend 24084)`。启动器自身随后退出，后台是安装目录自带运行时的 `java.exe#17008` 与 `node.exe#24084`。
-- **前端**：GET <http://127.0.0.1:5173/> → HTTP **200**，标题产品仓库，入口 `/assets/index-CYvWrBux.js`；Chrome 实际打开登录页，显示版本 **v0.21.1**。
+- NSIS 只停止/替换 Java、Node 与程序文件，不重写用户配置或数据库卷。安装后 `.env` 仍为 **1,569 B**、SHA-256 `b070ec35c0642095cf72e10eb2a8f1d04057966ab34fd287050fd7aff461a2d8`，修改时间仍为 19:42:19；`README-INSTALL.txt` 为当前构建版本；`runtime` **176 文件 / 155,066,200 字节**。安装版容器项目 `product-warehouse-installed` 的 PostgreSQL（25432）与 Redis（26379）检查时均 healthy，挂载卷 `product-warehouse-installed_pgdata`；数据库可查询，Flyway 最大成功版本 9，当时 `sys_user=1`，业务表为空（`product/shop/publish_task/product_distribution/network_account=0`）。不要与源码开发 Docker 栈（8088 前端，`ms-*` 容器）混淆。
+- **真实重启**：标准安装完成后前后端已停止；2026-12-30 20:47:34 以 `Start-Process "$env:USERPROFILE\Desktop\产品仓库.lnk"` 走桌面快捷方式，安装根启动器 PID 8556 成功拉起服务后按设计退出。`E:\ProductWarehouse\logs\launcher.log` 新记录：`2026-12-30 20:47:36 [INFO] Starting private PostgreSQL/Redis stack 'product-warehouse-installed'...`、`20:47:37 ... Starting backend product-warehouse-backend-0.21.1.jar with bundled JRE...`、`20:47:37 ... Starting frontend gateway with bundled Node on port 5173...`、**`20:47:46 [INFO] READY v0.21.1: http://127.0.0.1:5173/ (backend 16528, frontend 14968)`**。后台实际进程是 `E:\ProductWarehouse\runtime\jre\bin\java.exe` 与 `E:\ProductWarehouse\runtime\node\node.exe`，非系统 Java/Node。
+- **前端**：GET <http://127.0.0.1:5173/> → HTTP **200**，标题产品仓库，入口 `/assets/index-CYvWrBux.js`；Chrome 页面为「工作概览 · 产品仓库」，当前管理员 admin，侧栏版本显示 **v0.21.1**。此前 20:05 的手工覆盖启动阶段也实际截过登录页 v0.21.1：[v0.21.1-installed-desktop-login.png](screenshots/v0.21.1-installed-desktop-login.png)。
 - **后端**：GET <http://127.0.0.1:8080/actuator/health> → HTTP **200**、`{"status":"UP"}`；GET <http://127.0.0.1:8080/actuator/info> → HTTP **200**、`app.version=0.21.1`。未带凭据的 `/api/products` → HTTP **401**（符合鉴权预期，不是把 401 当通过业务功能）。
-- 结构化证据：[v0211-installed-runtime-evidence.json](../logs/verification/v0211-installed-runtime-evidence.json)；最终截图：[v0.21.1-installed-desktop-login.png](screenshots/v0.21.1-installed-desktop-login.png)（实际安装版在 Chrome 打开的 v0.21.1 登录页）。
+- 标准 NSIS 实装结构化证据：[v0211-nsis-install-evidence.json](../logs/verification/v0211-nsis-install-evidence.json)，真实重启后的截图：[v0211-nsis-installed-dashboard.webp](../logs/verification/v0211-nsis-installed-dashboard.webp)。较早的手工等价更新证据仍保留于 [v0211-installed-runtime-evidence.json](../logs/verification/v0211-installed-runtime-evidence.json)。
 - 后续若安装版服务未运行：运行 `E:\ProductWarehouse\ProductWarehouse.exe`（同桌面快捷方式目标）等待就绪后打开 <http://127.0.0.1:5173/>。它读取的是安装目录，不是源码树。
 
 ## 5. 交付与使用口径
@@ -55,6 +57,6 @@
 
 ## 6. 结论与边界
 
-1. **本次目标已解决**：v0.21.1 修复无控制台启动器的异常；安装目录版本与运行中的后端/前端均实测为 0.21.1，登录界面可见、健康 UP，用户 `.env`、数据、日志、运行卷保留。
-2. **验收不是全绿全实机**：标准 NSIS 向导在本机环境覆盖失败（旧包同样），未完成向导覆盖/卸载与安装版内全部业务交互回归。用户若使用新机标准安装，建议在正常交互桌面以管理员或可写权限先核对哈希，必要时按 INSTALLER 排障；安装失败时不应声称成功。
+1. **本次目标已解决**：v0.21.1 修复无控制台启动器的异常；更进一步，官方 v0.21.1 安装包已从本机短本地路径完成标准 NSIS 静默覆盖，旧后端/前端被停止并替换，随后从桌面快捷方式在无控制台真实启动自带 JRE/Node，健康 UP、版本 0.21.1、Chrome 界面可见；`.env`、数据库卷/日志/配置保留。
+2. **验收仍有边界**：本次通过的是标准 NSIS `/S` 静默覆盖；之前交互向导在本机上下文的写入失败未再次验证，也未完成卸载/重装、干净新机、安装版内全部业务交互回归。其他设备按 USER_GUIDE 安装并核对哈希；若向导仍受阻，可按 INSTALLER §5.4 在简单本地短路径重试，并以 `logs\launcher.log` 的 `READY v0.21.1`、`actuator/health=UP` 与界面为准，不能只看启动器窗口是否停留。
 3. **未改变业务基线**：单管理员初始/清理数据、用户逐级新增/修改/重置/删除、无演示快捷登录、微信快手采集、本地副本、发布任务等仍以 v0.21.0 验证和用户指南为准；本轮没有触碰网络模式账号限制、微信真实 API 验证或 mdview 供应链边界。
