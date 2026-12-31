@@ -1,6 +1,39 @@
-# 产品仓库管理系统 — 验证报告（v0.24.1，2026-12-31）
+# 产品仓库管理系统 — 验证报告（v0.25.0，2026-12-31）
 
-## v0.24.1 当前：旧服务未退出导致覆盖升级出现双 JAR 的热修（仅本地未推送）
+## v0.25.0 当前：原生 MySQL 8.4 + 去 Docker/WSL/Redis + 受控局域网共享
+
+### A. 目标与实现
+
+- 用户反馈 Docker/WSL 首次启动卡住且多次重启无效，要求降低 WSL 2 / Docker Desktop 依赖，采用更简单快速的设计，数据库专用 MySQL。最终安装版携带 jlink Java 21、Node.js 与官方 MySQL 8.4.11；安装/启动不请求管理员，不使用 Docker、WSL、Redis、PSQL、外网下载或外部 JDK/Node。
+- `scripts/prepare-mysql-runtime.ps1` 准备可离线使用的 MySQL 运行时；源码与安装 `one-click-start.ps1` MySQL-first。首次启动生成随机应用/数据库凭据与密钥，初始化安装根 `data\mysql`，MySQL 仅绑定 127.0.0.1；自动从可用回环端口选择 MySQL/后端/前端，并同步 DB_URL、CORS、VITE_PROXY_TARGET。升级旧环境先备份 `.env` 到 `data\backup\env-pre-mysql-<时间>.bak`，旧 PostgreSQL 文件/卷不自动删除、业务数据不自动迁移。
+- 后端数据库驱动、方言、MySQL Flyway V1–V10 与测试对齐；业务新增默认关闭的局域网发现与受控共享，V10 创建六个 `network_*` 表，已有单元/集成测试覆盖。
+- 注意：源码/安装的 `one-click-start.ps1` 与 `ProductWarehouse.nsi` 必须保留 UTF-8 BOM，否则 Windows PowerShell 5.1 解析中文失败；这是本次重新打包时再次遇到的构建陷阱。
+
+### B. 自动化与构建证据
+
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 后端全量 | **101 tests / 0 failure / 0 error / 0 skipped，BUILD SUCCESS**；连接真实沙箱 MySQL 8.4.11，Flyway V1–V10 | `logs\verification\v025-merged-backend-tests.log` |
+| 后端 JAR | `backend\target\product-warehouse-backend-0.25.0.jar` **68,138,071 B**，SHA-256 `cfa80c98afa0182461efa6fa0a4ca14e2eeb30ac80f7c0e48a166a1003150a7` | `v025-backend-package.log` |
+| 前端 | 生产构建 exit0；入口 `index-DFUWfK07.js` 1,132,471 B | `v025-merged-frontend-build.log`、`v025-merged-backend-tests.log` |
+| 最终安装包 | **132,767,691 B**，SHA-256 `689764bbd534f20d07942fb3b06acdf95a69173cb392bd36dbfd9f594798a546`；manifest stagedPayloadBytes **316,289,252**，builtAtUtc `2026-12-31T12:39:11.9126299Z`；包含新原生 MySQL 运行时、新 README | `v025-installer-final-build.log`、`dist\installer\ProductWarehouse-Setup-manifest.json` |
+| 原生运行沙箱 | 从合并源码/构建前端/原生 MySQL staging 独立目录启动成功，`READY v0.25.0`（端口5174/8081/33307），health UP、info 0.25.0、前端200、未登录网络接口401；停服 exit0、数据保留 | `v025-merged-sandbox-stop.log` 与沙箱 logs |
+
+### C. 真实安装、首次初始化与验证边界
+
+- 本机旧安装 `E:\ProductWarehouse`（v0.24.1 + 旧PG/Redis）先用最终自产安装包副本短路径覆盖测试。**最终包验证**：先停止已运行的新版，再以同哈希短路径 `E:\PWSetup-v025-final.exe /S /D=E:\ProductWarehouse` 覆盖，**exit0，20.59s**；安装根 VERSION=0.25.0，app 仅新 JAR（哈希与源一致），README/启动/停止/准备脚本与源匹配；`.env` SHA-256 保持 `07adbc5e3bae7532770599095e21daa343c60811c0daa03d0183e78cbd37abc3`，测试副本已删。
+- 旧 v0.24.1 首次升级启动日志：迁移前 `.env` 备份到 `data\backup\env-pre-mysql-20261231-203426.bak`；报告自动回退端口 **MySQL33306→33308**，随后初始化 `data\mysql`、创建 `product_warehouse`/`pw_admin`，启动内置 MySQL、后端、前端；最终启动 `READY v0.25.0: http://127.0.0.1:5173/`（backend2140/frontend8316/mysql28364）。实测 health=200 `{"status":"UP"}`、info=200 `app.version=0.25.0`、frontend=200 标题“产品仓库”；MySQL8.4.11，`flyway_schema_history` 最新 version10/network sharing/success1，表 network_* 六张，sys_user1/product0/shop0；`POST /api/auth/login` admin/123456 成功返回 data.accessToken/user。无 Docker/WSL/Redis 进程参与新运行版。
+- **已验证范围**：本机最终包真实覆盖安装、旧 `.env` 备份、首次原生 MySQL 初始化、端口回退、真实登录、停启与持久化；**未验证** 全新干净 Windows 无任何运行库/防火墙场景、真实多机局域网、签名安装包；不能用本机通过宣称所有现场均通过。旧 PostgreSQL 数据仍保留、未自动迁入新 MySQL。
+- 源码改动与安装包均仅本地提交，按用户“暂停上传”要求不 push、不创建 GitHub Release。文档：README/HANDOFF/INSTALLER/VERIFICATION/USER_GUIDE/PRODUCT_SUMMARY 与安装根 README 均以 v0.25.0 顶部为准，下方 v0.24.1 及更早是历史验证记录。
+
+### D. PostgreSQL→MySQL 数据迁移工具（独立于运行时）
+
+- `migration-tool/` 是 Java 21 fat jar，不需要目标机运行 Docker/WSL/Maven。流程：只读 PG REPEATABLE READ 快照 → 在临时 MySQL staging 执行 Flyway → JSONL 逻辑备份/清单 → 类型与约束映射、批量复制 → 行数、规范化内容 SHA-256、AUTO_INCREMENT、外键、Flyway 校验 → `RENAME TABLE` 原子切换；失败删 staging、原目标未动，`--replace-target` 才允许替换非一致目标。
+- **最终工具（含 V10）**：8 JUnit 全过，fat jar **7,204,089 B，SHA-256 `15b4b304c9cdf20e3034f1b8dbdadb58cd397112f2616625460f61ca74d11f08`**。支持 V10 目标独有官方表（`network_shared_member`、`network_shop_import`）与带默认值的 `network_transfer_out.package_kind`：新增表不复制但必须为空，非空明确拒绝；新增列由 MySQL 默认值填 `PRODUCT` 并记录报告；新增 NOT NULL 无默认值列仍拒绝。
+- **主分支合入后最终 V10 实跑**（证据 `logs\verification\v025-migration-v10-e2e-main.log`、`v10-e2e\20261231-124658\`）：旧PG克隆+93行夹具，主仓 V1–V10 全部成功；`01-fresh` SUCCESS（19源表/93行，目标22表=19+2新增+flyway，28外键/0孤儿，2新增表均0行，package_kind=PRODUCT）；`02-idempotent` ALREADY_MIGRATED；`03-refuse-nonempty-extra-table` exit1且目标不改；`04-replace-target` SUCCESS；`05-rollback` 大小写唯一键冲突 exit1且保留原目标。代理 V1–V9 回归也PASS；**未在真实生产体量或完整生产旧库副本上演练**，正式升级前应以备份副本预演。
+- 限制：不自动改写业务数据/大小写冲突，旧PG额外表/列或主键不一致拒绝；逻辑备份不是自动回灌脚本；回滚依赖保留旧安装和旧PG；切换后新写 MySQL 数据不会回旧库；大数据量性能未验证。细节、命令、限制见 [migration-tool/README.md](../migration-tool/README.md)。
+
+## v0.24.1（历史）：旧服务未退出导致覆盖升级出现双 JAR 的热修（仅本地未推送）
 
 ### A. 用户现象、根因与修复
 

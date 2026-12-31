@@ -39,6 +39,7 @@ Thumbs.db
 # large release artifacts are distributed via GitHub Releases, not Git blobs
 /dist/
 /backend/data/
+/.cache/
 
 # test / coverage
 coverage/

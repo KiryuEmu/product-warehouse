@@ -15,6 +15,7 @@ param(
     [string]$MakeNsis = $(if ($env:NSIS_MAKENSIS) { $env:NSIS_MAKENSIS } else { 'D:\dev-tools\nsis-3.11\nsis-3.11\makensis.exe' }),
     [string]$MavenCmd = 'D:\dev-tools\apache-maven-3.9.16\bin\mvn.cmd',
     [string]$PnpmCmd = 'pnpm.cmd',
+    [string]$MySqlRuntimeDir = $(if ($env:MYSQL_RUNTIME_DIR) { $env:MYSQL_RUNTIME_DIR } else { Join-Path $PSScriptRoot '..\.cache\mysql-8.4.11-trim' }),
     [switch]$KeepStage
 )
 $ErrorActionPreference = 'Stop'
@@ -77,8 +78,12 @@ Assert-File $csc 'C# compiler'
 $launcherSource = Join-Path $root 'launcher\OneClickLauncher.cs'
 Assert-File $launcherSource 'Launcher source'
 $runtimeSource = Join-Path $root 'installer\runtime'
-foreach ($name in @('frontend-server.mjs', 'docker-compose.runtime.yml', 'one-click-start.ps1', 'stop-installed.ps1', 'setup-runtime.ps1')) {
+foreach ($name in @('frontend-server.mjs', 'one-click-start.ps1', 'stop-installed.ps1', 'setup-runtime.ps1')) {
     Assert-File (Join-Path $runtimeSource $name) "Runtime source $name"
+}
+$mysqlRuntime = [IO.Path]::GetFullPath($MySqlRuntimeDir)
+foreach ($name in @('bin\mysqld.exe', 'bin\mysql.exe', 'bin\mysqladmin.exe', 'share\english\errmsg.sys')) {
+    Assert-File (Join-Path $mysqlRuntime $name) "Bundled MySQL runtime ($name). Run scripts\prepare-mysql-runtime.ps1 first or pass -MySqlRuntimeDir."
 }
 $runtimeConfig = Join-Path $root 'scripts\runtime-config.ps1'
 Assert-File $runtimeConfig 'Runtime configuration helper'
@@ -88,7 +93,7 @@ if (Test-Path -LiteralPath $stage) {
     if (-not $resolvedStage.StartsWith($root + [IO.Path]::DirectorySeparatorChar)) { throw 'Unexpected stage path.' }
     Remove-Item -LiteralPath $resolvedStage -Recurse -Force
 }
-foreach ($dir in @($stage, (Join-Path $stage 'app'), (Join-Path $stage 'frontend'), (Join-Path $stage 'runtime\node'), (Join-Path $stage 'server'), (Join-Path $stage 'scripts'), $outputDir)) {
+foreach ($dir in @($stage, (Join-Path $stage 'app'), (Join-Path $stage 'frontend'), (Join-Path $stage 'runtime\node'), (Join-Path $stage 'runtime\mysql'), (Join-Path $stage 'server'), (Join-Path $stage 'scripts'), $outputDir)) {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
 }
 
@@ -117,11 +122,12 @@ $modules = @(
 if ($LASTEXITCODE -ne 0) { throw 'jlink failed.' }
 Assert-File (Join-Path $jre 'bin\java.exe') 'Generated Java runtime'
 
-# 3. Unmodified portable Node runtime. The gateway uses only built-in node:http/https/fs modules.
-Write-Host 'Copying bundled Node runtime and runtime scripts...'
+# 3. Portable Node and official MySQL 8.4 runtime. The gateway uses only built-in node:http/https/fs modules.
+Write-Host 'Copying bundled Node/MySQL runtimes and runtime scripts...'
 Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $stage 'runtime\node\node.exe') -Force
+Copy-DirectoryContent $mysqlRuntime (Join-Path $stage 'runtime\mysql')
+Assert-File (Join-Path $stage 'runtime\mysql\bin\mysqld.exe') 'Staged MySQL server'
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'frontend-server.mjs') -Destination (Join-Path $stage 'server\frontend-server.mjs') -Force
-Copy-Item -LiteralPath (Join-Path $runtimeSource 'docker-compose.runtime.yml') -Destination (Join-Path $stage 'server\docker-compose.runtime.yml') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'one-click-start.ps1') -Destination (Join-Path $stage 'scripts\one-click-start.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'stop-installed.ps1') -Destination (Join-Path $stage 'scripts\stop-installed.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'setup-runtime.ps1') -Destination (Join-Path $stage 'scripts\setup-runtime.ps1') -Force
@@ -158,9 +164,11 @@ $manifest = [ordered]@{
     stagedPayloadBytes = $payloadBytes
     builtAtUtc = [DateTime]::UtcNow.ToString('o')
     architecture = 'win-x64'
-    prerequisites = 'First-install bootstrap prepares WSL 2 / VirtualMachinePlatform and Docker Desktop when missing; a compatible Docker daemon with Compose v2 is reused; occupied service ports are reassigned and loopback JDBC/CORS/proxy settings are updated automatically'
-    firstInstallBootstrap = 'scripts/setup-runtime.ps1'
-    runtimeSetupExitCodes = @{ ready = 0; restartRequired = 3010; elevationCancelled = 5; failed = 1 }
+    prerequisites = 'Windows 10/11 x64. No administrator rights, WSL 2, Docker Desktop, external Java/Node, PostgreSQL or Redis are required at run time.'
+    database = 'Bundled MySQL 8.4.11 (loopback only, private data directory under the installation folder)'
+    firstInstallBootstrap = 'scripts/setup-runtime.ps1 (local preflight only; first start generates private .env/MySQL data and selects free ports automatically)'
+    runtimeSetupExitCodes = @{ ready = 0; failed = 1 }
+    automaticPorts = $true
 }
 $manifestPath = Join-Path $outputDir 'ProductWarehouse-Setup-manifest.json'
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))

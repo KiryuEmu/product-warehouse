@@ -86,6 +86,98 @@ function Add-Candidate {
     $script:candidates[$ProcessId] = @{ Name = $Name; Source = $Source }
 }
 
+function Stop-NativeMySql {
+    # v0.25+ keeps the database inside the installation directory as an ordinary
+    # user process. Stop only a PID whose executable is actually this copy.
+    $mysqlBin = Join-Path $root 'runtime\mysql\bin'
+    if (-not (Test-Path -LiteralPath (Join-Path $mysqlBin 'mysqld.exe') -PathType Leaf)) { return $true }
+    $mysqlPidFile = Join-Path $runDir 'mysql.pid'
+    if (-not (Test-Path -LiteralPath $mysqlPidFile -PathType Leaf)) { return $true }
+    $recorded = 0
+    $raw = Get-Content -LiteralPath $mysqlPidFile -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not [int]::TryParse([string]$raw, [ref]$recorded) -or $recorded -le 0) { return $true }
+    $process = Get-Process -Id $recorded -ErrorAction SilentlyContinue
+    if (-not $process) {
+        Remove-Item -LiteralPath $mysqlPidFile -Force -ErrorAction SilentlyContinue
+        return $true
+    }
+    $owned = $false
+    try {
+        $cim = Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId = {0}' -f $recorded) -ErrorAction Stop
+        if ($cim.Name -ieq 'mysqld.exe' -and $cim.ExecutablePath -and $cim.ExecutablePath.StartsWith($root + '\runtime\mysql\', [StringComparison]::OrdinalIgnoreCase)) { $owned = $true }
+    } catch { }
+    if (-not $owned) {
+        Write-StopLog ("Ignored stale mysql.pid ({0}): the process is not verifiably this installation's MySQL server." -f $recorded) 'WARN'
+        return $true
+    }
+    $adminPassword = ''
+    $mysqlPort = '3306'
+    if (Test-Path -LiteralPath $envFile -PathType Leaf) {
+        foreach ($line in @(Get-Content -LiteralPath $envFile -ErrorAction SilentlyContinue)) {
+            if ([string]$line -match '^\s*DB_ADMIN_PASSWORD=(.*)$') { $adminPassword = $Matches[1].Trim().Trim('"') }
+            if ([string]$line -match '^\s*DB_PORT=(\d+)\s*$') { $mysqlPort = $Matches[1] }
+        }
+    }
+    Write-StopLog ("Stopping native MySQL process {0}..." -f $recorded)
+    $oldPassword = $env:MYSQL_PWD
+    try {
+        $env:MYSQL_PWD = $adminPassword
+        $adminExe = Join-Path $mysqlBin 'mysqladmin.exe'
+        if (Test-Path -LiteralPath $adminExe -PathType Leaf) {
+            & $adminExe --no-defaults --protocol=TCP --host=127.0.0.1 "--port=$mysqlPort" --user=root --connect-timeout=3 shutdown 2>&1 | Out-Host
+            $deadline = (Get-Date).AddSeconds(15)
+            while ((Get-Date) -lt $deadline -and (Get-Process -Id $recorded -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 300 }
+        }
+    } catch {
+        Write-StopLog ("Graceful MySQL shutdown returned: {0}" -f $_.Exception.Message) 'WARN'
+    } finally {
+        if ($null -eq $oldPassword) { Remove-Item Env:\MYSQL_PWD -ErrorAction SilentlyContinue } else { $env:MYSQL_PWD = $oldPassword }
+    }
+    if (Get-Process -Id $recorded -ErrorAction SilentlyContinue) {
+        # The verified process is this installation's private mysqld; a bounded
+        # forced stop is still safer than overlaying binaries it has mapped.
+        try {
+            $killer = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\taskkill.exe') -ArgumentList @('/PID', [string]$recorded, '/T', '/F') -WindowStyle Hidden -PassThru -Wait
+            Start-Sleep -Seconds 1
+        } catch { Write-StopLog ("Could not stop native MySQL: {0}" -f $_.Exception.Message) 'ERROR' }
+    }
+    if (Get-Process -Id $recorded -ErrorAction SilentlyContinue) {
+        Write-StopLog ("Native MySQL process {0} is still running; program files were not replaced." -f $recorded) 'ERROR'
+        return $false
+    }
+    Remove-Item -LiteralPath $mysqlPidFile -Force -ErrorAction SilentlyContinue
+    Write-StopLog ("Stopped native MySQL process {0}; database files were preserved." -f $recorded)
+    return $true
+}
+
+function Stop-LegacyDockerInfrastructure {
+    # Older releases may have this installation's private PostgreSQL/Redis
+    # containers still running. Stopping them is best-effort: a migrated native
+    # installation must never require Docker to be installed or running again.
+    $legacyCompose = Join-Path $root 'server\docker-compose.runtime.yml'
+    if (-not (Test-Path -LiteralPath $legacyCompose -PathType Leaf)) { return }
+    $project = 'product-warehouse-installed'
+    if (Test-Path -LiteralPath $envFile -PathType Leaf) {
+        foreach ($line in @(Get-Content -LiteralPath $envFile -ErrorAction SilentlyContinue)) {
+            if ([string]$line -match '^\s*APP_COMPOSE_PROJECT_NAME=([A-Za-z0-9_.-]+)\s*$') { $project = $Matches[1] }
+        }
+    }
+    if ($project -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { return }
+    try {
+        $dockerCommand = Get-Command docker.exe, docker.cmd, docker -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $dockerCommand) { Write-StopLog 'Legacy Docker CLI not found; no old containers were stopped.' 'WARN'; return }
+        Write-StopLog ("Stopping legacy container services for project '{0}' (named volumes are preserved)..." -f $project)
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { $output = (& $dockerCommand.Source compose -p $project --env-file $envFile -f $legacyCompose down --remove-orphans 2>&1 | Out-String) } finally { $ErrorActionPreference = $previous }
+        $dockerExit = $LASTEXITCODE
+        foreach ($line in @($output -split "`r?`n")) { if ($line.Trim()) { Write-StopLog ('  ' + $line.Trim()) } }
+        if ($dockerExit -ne 0) { Write-StopLog ("Legacy container cleanup returned exit {0}; install can continue without Docker." -f $dockerExit) 'WARN' }
+    } catch {
+        Write-StopLog ("Legacy container cleanup was skipped: {0}" -f $_.Exception.Message) 'WARN'
+    }
+}
+
 try {
     # Normal upgrades still have the PID files written by the previous runtime.
     foreach ($service in $services) {
@@ -120,10 +212,7 @@ try {
         }
     }
 
-    if ($script:candidates.Count -eq 0) {
-        Write-StopLog 'No running Product Warehouse backend or frontend process was found.'
-        exit 0
-    }
+    if ($script:candidates.Count -eq 0) { Write-StopLog 'No running Product Warehouse backend or frontend process was found.' }
 
     foreach ($processId in @($script:candidates.Keys)) {
         $candidate = $script:candidates[$processId]
@@ -168,7 +257,9 @@ try {
         Write-StopLog ("Still running after stop attempts: {0}. Close Product Warehouse or run the installer as administrator and retry. Program files were not replaced." -f ($remaining -join ', ')) 'ERROR'
         exit 1
     }
-    Write-StopLog 'All Product Warehouse backend and frontend processes are stopped; upgrade can proceed safely.'
+    Stop-LegacyDockerInfrastructure
+    if (-not (Stop-NativeMySql)) { exit 1 }
+    Write-StopLog 'All Product Warehouse backend, frontend and native database processes are stopped; upgrade can proceed safely.'
     exit 0
 } catch {
     Write-StopLog ("Upgrade stop failed: {0}" -f $_.Exception.Message) 'ERROR'
