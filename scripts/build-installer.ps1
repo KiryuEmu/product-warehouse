@@ -82,7 +82,7 @@ foreach ($name in @('frontend-server.mjs', 'one-click-start.ps1', 'stop-installe
     Assert-File (Join-Path $runtimeSource $name) "Runtime source $name"
 }
 $mysqlRuntime = [IO.Path]::GetFullPath($MySqlRuntimeDir)
-foreach ($name in @('bin\mysqld.exe', 'bin\mysql.exe', 'bin\mysqladmin.exe', 'share\english\errmsg.sys')) {
+foreach ($name in @('bin\mysqld.exe', 'bin\mysql.exe', 'bin\mysqladmin.exe', 'share\english\errmsg.sys', 'bin\msvcp140.dll', 'bin\vcruntime140.dll', 'bin\vcruntime140_1.dll')) {
     Assert-File (Join-Path $mysqlRuntime $name) "Bundled MySQL runtime ($name). Run scripts\prepare-mysql-runtime.ps1 first or pass -MySqlRuntimeDir."
 }
 $runtimeConfig = Join-Path $root 'scripts\runtime-config.ps1'
@@ -164,8 +164,9 @@ $manifest = [ordered]@{
     stagedPayloadBytes = $payloadBytes
     builtAtUtc = [DateTime]::UtcNow.ToString('o')
     architecture = 'win-x64'
-    prerequisites = 'Windows 10/11 x64. No administrator rights, WSL 2, Docker Desktop, external Java/Node, PostgreSQL or Redis are required at run time.'
+    prerequisites = 'Windows 10/11 x64. No administrator rights, WSL 2, Docker Desktop, external Java/Node, PostgreSQL, Redis or separately installed Visual C++ runtime are required at run time.'
     database = 'Bundled MySQL 8.4.11 (loopback only, private data directory under the installation folder)'
+    vcRuntime = 'App-local unmodified Microsoft VC++ 14 x64 runtime 14.50.35719.0 (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll)'
     firstInstallBootstrap = 'scripts/setup-runtime.ps1 (local preflight only; first start generates private .env/MySQL data and selects free ports automatically)'
     runtimeSetupExitCodes = @{ ready = 0; failed = 1 }
     automaticPorts = $true

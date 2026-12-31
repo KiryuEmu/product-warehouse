@@ -1,6 +1,40 @@
-# 产品仓库管理系统 — 验证报告（v0.25.0，2026-12-31）
+# 产品仓库管理系统 — 验证报告（v0.25.2，2026-12-31）
 
-## v0.25.0 当前：原生 MySQL 8.4 + 去 Docker/WSL/Redis + 受控局域网共享
+## v0.25.2 当前：纯净 Windows 10 首次安装验收通过；补齐随包 VC++ 运行库并修正登录页技术栈
+
+### A. 结论与最终交付
+
+- **在新建的干净 Windows 10 虚拟机里，以普通用户从零安装并启动 v0.25.2 成功。** 虚拟磁盘为新建 60 GB 动态盘；客户机是 Windows 10 Pro 22H2（10.0.19045）x64，2 vCPU / 4 GiB RAM，此前没有产品、MySQL 数据目录、独立 VC++ Redistributable 或 Docker/WSL/Redis/PostgreSQL。最终安装、首次初始化、真实 MySQL、登录与浏览器页面均通过，证据见下。
+- **验证工具边界（不冒充 VMware）**：用户点名 VMware，已取得 Workstation Pro 17.6.4 的 Windows 安装器并校验哈希/签名，但当前会话是中等权限，VMware 安装器触发 UAC 后无法放行，因此没有声称“在 VMware 中完成”。实际虚拟化层换成同机的 **QEMU 11.2.0 / WHPX**；客户系统仍是微软官方 Windows 10 22H2 x64 安装 ISO（SHA-256 `a6f470ca6d331eb353b815c043e327a347f594f37ff525f17764738fe812852e`）经新版无人值守流程全新部署。中低配目标用 2 vCPU / 4 GiB（非高配、非嵌套虚拟化测试）。
+- **最终包**：`dist\installer\ProductWarehouse-Setup-0.25.2.exe`，**132,899,348 B**，SHA-256 `9ecdc144f569fc887ae5f90de8259972c4baea71d03629387669ea3543be814e`；manifest `version=0.25.2`、`stagedPayloadBytes=317,014,649`、`builtAtUtc=2026-12-31T14:51:07.6553731Z`。内置 JAR `backend\target\product-warehouse-backend-0.25.2.jar` **68,138,070 B**，SHA-256 `8a9be90ad66ad8bef22b1f066fb042e56728c7406357fab2b3fabe2d5cc4b76d`。构建 exit0、stderr 空：`logs\verification\v0252-build-installer-v3.out.log`。旧的 `v0252-build-installer-v2.*` 是补第三方声明前的预发布候选，不用于最终验收；`v0250-vm-failed-*` 为本次发现问题的原始失败记录。
+
+### B. 从失败到修复：v0.25.0 → v0.25.2
+
+1. **原 v0.25.0 在干净 Win10 首次启动失败。** 静默安装返回 0，但普通用户启动后 `logs\launcher.log` 报 `MySQL data initialization failed (exit -1073741515). See logs\mysql-init.log.`（`-1073741515` 即 `0xC0000135` 找不到依赖 DLL）；`setup-runtime.log` 当时仍认为随包 JRE、Node、MySQL 已齐。见 `logs\verification\v0250-vm-failed-launcher.log`、`v0250-vm-failed-setup-runtime.log`。根因不是数据库权限或端口，而是随包 `mysqld.exe` 直接依赖 `MSVCP140.dll`、`VCRUNTIME140.dll`、`VCRUNTIME140_1.dll`，开发机已有全局 VC++，全新 Win10 没有。
+2. **v0.25.1 中间版本验证修复方向。** `scripts/prepare-mysql-runtime.ps1` 准备好 app-local 微软 VC++ x64 运行库并随 MySQL `runtime\mysql\bin` 部署，不要求另装全局 VC++。中间版已在 VM 实际启动，`READY v0.25.1`、数据库/API 正常（`v0251-vm-first-launch-status.txt`、`v0251-vm-database.txt`、`v0251-vm-api-smoke.txt`）；但真实登录截图发现页脚仍显示 “PostgreSQL 16”，因此没有把它作为交付。
+3. **v0.25.2 最终修复。** 登录页技术栈标识改由当前数据库配置决定，MySQL 时显示 `MySQL 8.4`；同步版本号与说明。最终安装的三个 DLL 均为未修改的 Microsoft VC++ **14.50.35719.0**，尺寸/哈希分别是 `msvcp140.dll` 553,552 B `def46aa6a8f72f27bafac0c43334419486a4d1dcdb6c479a8ef7034b3e1fa4cb`、`vcruntime140.dll` 123,472 B `184146852727a9db4eea06178716bec3cdbb1015c911f6b0f915b184ad7775b2`、`vcruntime140_1.dll` 47,264 B `e6bfb3662ab4b1969a73441dbe35c96d51441b6bff8cf1fe7430bd5b246ca605`。另补齐 `installer\README-INSTALL.txt` 与 `installer\THIRD-PARTY-NOTICES.txt` 的 VC++/MySQL/NSIS 与运行库说明，再做最终包（这一步只改变文档与包，不改 JAR 代码）。
+
+### C. 最终包的干净机安装、首次启动与持久证据
+
+- **传输与干净前置状态**：最终包经 WinRM 传入新建 VM，传输 23.29 s，来源/客户机 SHA-256 都是 `9ecdc144…814e`。先在客户机卸掉上一轮候选并清空整个产品目录；最终安装前 `oldInstallDirAfterCleanup=False`、产品卸载项 0、独立 VC++ 安装产品 0、目标 `pwtest` 普通用户、C 盘可用约 37.27 GiB。见 `logs\verification\v0252-vm-preinstall-clean.txt`。
+- **安装**：最终包用真实 NSIS `/S`，由 `pwtest` 的交互式计划任务在桌面会话 1 以 **Limited 非管理员** 启动。`START 23:05:33.19 → EXITCODE=0 → DONE 23:05:52.24`，约 **19.05 s**；安装在 `C:\Users\pwtest\AppData\Local\Programs\ProductWarehouse`，`VERSION=0.25.2`，HKCU 卸载项 `DisplayVersion=0.25.2`，路径正确，无错误上下文残留。见 `v0252-vm-install.txt`、`v0252-vm-installed-state.txt`。
+- **载荷一致性**：客户机实际安装的 JAR SHA-256 与源 JAR 同为 `8a9be90a…b76d`；安装根 README `c4cee966…` 与最终 `installer\README-INSTALL.txt` 一致，第三方声明 `a2059d76…` 与最终 `installer\THIRD-PARTY-NOTICES.txt` 一致，`VERSION` 为 `0.25.2`。三个 VC DLL 文件版本/产品版本均 `14.50.35719.0`，客户机独立 VC++ 卸载产品仍为 0。见 `v0252-vm-installed-payload.txt`。
+- **首次启动（全空数据）**：`launchRequestedAt=23:06:18.14`；launcher 生成 `.env` 与私有密钥、初始化 `data\mysql`；日志确认 `MySQL data directory initialized`、`Starting bundled MySQL 8.4 on 127.0.0.1:33306`、创建 `product_warehouse` 与私密应用账号，随后启动后端与前端；**`23:06:51 READY v0.25.2: http://127.0.0.1:5173/ (backend 5200, frontend 7044, mysql 3584)`**，请求到 READY 约 **32.9 s**。见 `v0252-vm-first-launch-initial.txt`、`v0252-vm-first-launch-status.txt`、`VMwareWin10Test\logs\v0252-final\launcher.log`、`setup-runtime.log`（外置原始日志目录）。
+- **最终进程/健康**：客户机内 `GET :8080/actuator/health` → 200 `UP`；`:8080/actuator/info` → 200 `app.version=0.25.2`；`:5173/` → 200、标题“产品仓库”。实际运行 `ProductWarehouse.exe`、`mysqld.exe`、`java.exe`、`node.exe`（产品链路均会话 1）；没有 Docker/WSL/Redis/PostgreSQL 服务参与，没有管理员安装或外网下载依赖。`v0252-vm-first-launch-status.txt`、`v0252-vm-installed-payload.txt`、`v0252-vm-environment.txt`。
+
+### D. 数据、API 与真实浏览器验收（最终包）
+
+- **真实 MySQL 8.4.11：** 客户机内通过应用私密凭据只读核对，端口 33306，`MySQL Community Server - GPL`，字符集 `utf8mb4` / `utf8mb4_0900_as_cs`；`product_warehouse` 共 **22 张表全部 InnoDB**；Flyway V1–V10 全 10 条 `success=1`；种子 `sys_org=1, sys_user=1, sys_role=4, sys_role_permission=49, sys_permission=15`；`product/product_sku/shop/publish_task/product_distribution` 全为 0，未迁开发库数据。见 `v0252-vm-database.txt`（远程终端中文列名显示乱码是 WinRM 控制台编码，非库内数据损坏）。
+- **API：** 未授权 `/api/products` → 401；错误密码登录 → 401；新库 `admin/123456` → 200、Bearer token 有效期 28800s；`/api/auth/me` 返回 admin/ADMIN；`/api/dashboard/overview` 返回全 0；`/api/products`、`/api/shops`、`/api/tasks` 均 200 且 `totalElements=0`；`/api/users` 200、仅 admin 1 个 ACTIVE 管理员；health 200 UP。见 `v0252-vm-api-smoke.txt`。
+- **真实 UI：** 在客户机用自带 Edge 访问本机安装版服务（不是宿主开发服）。登录页 1440×1100 截图 `docs\screenshots\v0.25.2-vm-login.png` 目视可见卡头 `v0.25.2`、底部 `Vue 3 · Spring Boot 3 · MySQL 8.4`、无旧 PostgreSQL 文案；`v0252-vm-login-ui.txt`。浏览器用真实后端登录换取 token，页面导航 `/dashboard`，待文本与数据卡片渲染稳定后截图 `docs\screenshots\v0.25.2-vm-dashboard.png`：管理员/总部、五项业务计数全 0、权限标签、平台适配器与页脚 `v0.25.2` 均完整；`v0252-vm-dashboard-ui.txt`。
+
+### E. 结论边界与测试口径
+
+- 本轮实测是 **单台干净 Win10 x64 虚拟机的完整首装、首次启动、真实 MySQL、认证/API、真实浏览器**；不是 VMware 验收，不是多机局域网端到端，不是真实外部平台发布，也未对安装包签名。VMware 未安装成功的原因是当前会话无法通过 UAC，未绕过系统授权；这不影响已完成的 QEMU/WHPX 纯净机验收事实与结论范围。
+- 后端 **101 tests / 0 失败**（真实 MySQL 8.4.11、Flyway V1–V10）是 v0.25.0 同一业务代码的既有全量结果（见下节历史表 `v025-merged-backend-tests.log`）。v0.25.1/v0.25.2 的差异是版本元数据、安装运行库/打包说明与登录页技术栈文案；v0.25.2 未重新跑一遍 101 后端测试，故不把历史测试写成“v0.25.2 重新全量通过”。最终构建 exit0，本轮新证据是真机安装、真实启动、全库迁移与真实 API/UI。
+- 证据文件均在 `logs\verification\`（工作区忽略文件），截图位于 `docs\screenshots\`。v0.25.2 最终验收的关键文件：`v0252-build-installer-v3.out.log`、`v0252-vm-preinstall-clean.txt`、`v0252-vm-install.txt`、`v0252-vm-installed-state.txt`、`v0252-vm-installed-payload.txt`、`v0252-vm-first-launch-initial.txt`、`v0252-vm-first-launch-status.txt`、`v0252-vm-database.txt`、`v0252-vm-api-smoke.txt`、`v0252-vm-login-ui.txt`、`v0252-vm-dashboard-ui.txt`、`v0252-vm-environment.txt`。
+
+## v0.25.0（历史）：原生 MySQL 8.4 + 去 Docker/WSL/Redis + 受控局域网共享
 
 ### A. 目标与实现
 

@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-# Product Warehouse v0.25.0 native runtime preflight.
+# Product Warehouse v0.25.2 native runtime preflight.
 # Replaces the former WSL 2 / Docker Desktop bootstrap. The installed edition
 # now bundles everything it needs; no optional Windows feature, service,
 # administrator prompt, download, Docker CLI or reboot is required.

@@ -28,14 +28,25 @@ This installer bundles unmodified runtime executables from these projects:
   see https://nodejs.org/en/about/previous-releases and the LICENSE file in the official
   Node.js distribution for their notices.
 
+* MySQL Community Server 8.4.11 runtime (MySQL, InnoDB, client utilities and runtime files).
+  MySQL is a trademark of Oracle Corporation and/or its affiliates.
+  MySQL Community Server is distributed under GPLv2 with the MySQL FOSS Exception;
+  the unmodified runtime files are bundled under runtime\mysql\, see its README and
+  license/legal files for the included notices. https://www.mysql.com/about/legal/licensing/
+
+* Microsoft Visual C++ 14.x x64 runtime, version 14.50.35719.0: unmodified msvcp140.dll,
+  vcruntime140.dll and vcruntime140_1.dll, deployed app-local beside the bundled MySQL
+  binaries under runtime\mysql\bin\. Copyright (c) Microsoft Corporation. These
+  redistributable files are included under the Microsoft Visual Studio 2022 redistributable
+  license terms: https://visualstudio.microsoft.com/license-terms/vs2022-redistributable/
+
 * NSIS installer engine (only used to build the installer, not bundled in the app payload).
   Licensed under zlib/libpng license; see https://nsis.sourceforge.io/License .
 
-The application jar contains open-source Spring Boot, Spring Framework, PostgreSQL JDBC,
-Flyway, lettuce, Jackson, springdoc, Apache Commons and other components under their
-respective licenses as recorded in the jar metadata. Docker Engine, PostgreSQL and Redis
-are separate services installed/run by the user and are not redistributed in this installer;
-postgres:16-alpine and redis:7-alpine images are pulled from their registries.
+The application jar contains open-source Spring Boot, Spring Framework, MySQL Connector/J,
+Flyway, Caffeine, Jackson, springdoc, Apache Commons and other components under their
+respective licenses as recorded in the jar metadata. The bundled MySQL runtime is local-only;
+it does not require or install Docker Engine, WSL, PostgreSQL or Redis.
 
 The Product Warehouse application itself runs in a single local installation directory.
 No license key, account credential, cookie or business database from the development tree

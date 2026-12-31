@@ -64,7 +64,7 @@ management:
 info:
   app:
     name: Product Warehouse
-    version: 0.25.0
+    version: 0.25.2
     description: Modular monolith base template for multi-platform product warehouse
 
 springdoc:
