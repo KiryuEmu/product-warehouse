@@ -31,6 +31,8 @@ public final class Report {
     public boolean replacedTarget;
     public List<String> warnings = new ArrayList<>();
     public List<Schema.Table> tables = new ArrayList<>();
+    public List<String> targetOnlyTables = new ArrayList<>();
+    public List<Schema.TargetOnlyColumn> targetOnlyColumns = new ArrayList<>();
     public Verifier.Result verification;
 
     public void addWarning(String w) {
@@ -96,6 +98,8 @@ public final class Report {
         ObjectNode m = root.putObject("migration");
         m.put("stagingDatabase", stagingDatabase);
         m.put("tables", tables.size());
+        m.put("targetOnlyTableCount", targetOnlyTables.size());
+        m.put("targetOnlyColumnCount", targetOnlyColumns.size());
         m.put("rowsCopied", verification != null && !"ALREADY_MIGRATED".equals(status) ? verification.totalRows : (backup != null ? backup.rows() : 0));
         if (verification != null) {
             ObjectNode v = root.putObject("verification");
@@ -106,6 +110,14 @@ public final class Report {
             v.put("autoIncrementEqual", verification.autoIncrementEqual);
             v.put("totalRows", verification.totalRows);
             v.put("uniqueIndexes", verification.uniqueIndexes);
+            v.put("targetOnlyTablesEmpty", verification.targetOnlyTablesEmpty);
+            ArrayNode tot = v.putArray("targetOnlyTables");
+            for (Verifier.TargetOnlyTableResult tr : verification.targetOnlyTables) {
+                ObjectNode tn = tot.addObject();
+                tn.put("name", tr.name);
+                tn.put("rows", tr.rows);
+                tn.put("empty", tr.empty);
+            }
             ObjectNode fk = v.putObject("foreignKeys");
             fk.put("passed", verification.foreignKeysPassed);
             fk.put("constraintsExpected", verification.foreignKeysChecked);
@@ -139,6 +151,19 @@ public final class Report {
                     ai.put("equal", t.autoIncEqual);
                 }
             }
+        }
+        ArrayNode toe = root.putArray("targetOnlyEmptyTables");
+        for (String n : targetOnlyTables) toe.add(n);
+        ArrayNode toc = root.putArray("targetOnlyColumns");
+        for (Schema.TargetOnlyColumn c : targetOnlyColumns) {
+            ObjectNode cn = toc.addObject();
+            cn.put("table", c.table);
+            cn.put("column", c.column);
+            cn.put("mysqlType", c.mysqlType);
+            cn.put("nullable", c.nullable);
+            cn.put("hasDefault", c.hasDefault);
+            if (c.defaultValue != null) cn.put("defaultValue", c.defaultValue); else cn.putNull("defaultValue");
+            cn.put("generated", c.generated);
         }
         ArrayNode warns = root.putArray("warnings");
         for (String w : warnings) warns.add(w);
@@ -188,10 +213,23 @@ public final class Report {
                     .append(" (checked=").append(verification.foreignKeysChecked).append(", orphans=").append(verification.orphanRows).append(")")
                     .append(" flyway=").append(verification.flywayPassed).append(" ").append(verification.flywayVersions)
                     .append(" uniqueIndexes=").append(verification.uniqueIndexes)
+                    .append(" targetOnlyTablesEmpty=").append(verification.targetOnlyTablesEmpty)
                     .append(System.lineSeparator());
             for (String f : verification.failures) {
                 sb.append("    failure: ").append(f).append(System.lineSeparator());
             }
+        }
+        if (!targetOnlyTables.isEmpty()) {
+            sb.append("  target-only empty tables (not copied, must stay empty): ").append(targetOnlyTables).append(System.lineSeparator());
+        }
+        if (!targetOnlyColumns.isEmpty()) {
+            sb.append("  target-only columns (filled by MySQL default/NULL/generated): ");
+            for (int i = 0; i < targetOnlyColumns.size(); i++) {
+                Schema.TargetOnlyColumn c = targetOnlyColumns.get(i);
+                if (i > 0) sb.append(", ");
+                sb.append(c.table).append('.').append(c.column).append(" [").append(c.mysqlType).append("]");
+            }
+            sb.append(System.lineSeparator());
         }
         if (error != null) {
             sb.append("  error: ").append(error).append(System.lineSeparator());

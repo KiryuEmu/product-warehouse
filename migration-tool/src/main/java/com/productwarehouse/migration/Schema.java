@@ -28,6 +28,9 @@ public final class Schema {
         public String myColumnType = "";
         public boolean pgNullable;
         public boolean myNullable;
+        public String myDefault;
+        public boolean myHasDefault;
+        public boolean myGenerated;
         public int ordinal;
         public Long charMaxLen;
         public Integer numPrecision;
@@ -77,6 +80,23 @@ public final class Schema {
         public String parent;
         public final List<String> childCols = new ArrayList<>();
         public final List<String> parentCols = new ArrayList<>();
+    }
+
+    /** A newly introduced official MySQL column that has no counterpart in the old PostgreSQL source. */
+    public static final class TargetOnlyColumn {
+        public String table;
+        public String column;
+        public String mysqlType;
+        public boolean nullable;
+        public boolean hasDefault;
+        public boolean generated;
+        public String defaultValue;
+    }
+
+    /** Differences that are safe for an old snapshot: extra official tables (must be empty) and defaulted columns. */
+    public static final class SchemaDiff {
+        public final List<String> targetOnlyTables = new ArrayList<>();
+        public final List<TargetOnlyColumn> targetOnlyColumns = new ArrayList<>();
     }
 
     public static void requireIdentifier(String value, String what) {
@@ -142,7 +162,7 @@ public final class Schema {
             requireIdentifier(tableName, "table");
             Table t = new Table();
             t.name = tableName;
-            String sql = "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_TYPE, EXTRA, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, ORDINAL_POSITION "
+            String sql = "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_TYPE, EXTRA, COLUMN_DEFAULT, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, ORDINAL_POSITION "
                     + "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION";
             try (PreparedStatement ps = mysql.prepareStatement(sql)) {
                 ps.setString(1, schema);
@@ -168,12 +188,23 @@ public final class Schema {
                         if (!rs.wasNull()) {
                             c.numScale = scale;
                         }
+                        String defaultValue = rs.getString("COLUMN_DEFAULT");
+                        if (defaultValue != null) {
+                            c.myDefault = defaultValue;
+                            c.myHasDefault = true;
+                        }
                         String extra = rs.getString("EXTRA");
-                        if (extra != null && extra.toLowerCase(Locale.ROOT).contains("auto_increment")) {
-                            if (t.autoIncColumn != null) {
-                                throw new MigrationException("Table " + tableName + " has more than one AUTO_INCREMENT column");
+                        if (extra != null) {
+                            String lowerExtra = extra.toLowerCase(Locale.ROOT);
+                            if (lowerExtra.contains("auto_increment")) {
+                                if (t.autoIncColumn != null) {
+                                    throw new MigrationException("Table " + tableName + " has more than one AUTO_INCREMENT column");
+                                }
+                                t.autoIncColumn = c.name;
                             }
-                            t.autoIncColumn = c.name;
+                            if (lowerExtra.contains("virtual generated") || lowerExtra.contains("stored generated")) {
+                                c.myGenerated = true;
+                            }
                         }
                         t.columns.add(c);
                     }
@@ -261,6 +292,14 @@ public final class Schema {
                 }
                 return 1L;
             }
+        }
+    }
+
+    public static long mysqlRowCount(Connection mysql, String schema, String table) throws SQLException {
+        try (Statement s = mysql.createStatement();
+             ResultSet rs = s.executeQuery("SELECT COUNT(*) FROM " + q(schema) + "." + q(table))) {
+            rs.next();
+            return rs.getLong(1);
         }
     }
 
@@ -407,29 +446,54 @@ public final class Schema {
         };
     }
 
-    public static void mergeAndValidatePg(Connection pg, List<Table> tables, List<String> warnings) throws SQLException {
+    public static SchemaDiff mergeAndValidatePg(Connection pg, List<Table> tables, List<String> warnings) throws SQLException {
         Map<String, PgTable> pgTables = readPgSchema(pg);
         Set<String> targetNames = new LinkedHashSet<>();
         for (Table t : tables) {
             targetNames.add(t.name);
         }
         Set<String> sourceNames = new LinkedHashSet<>(pgTables.keySet());
-        Set<String> missingInSource = new LinkedHashSet<>(targetNames);
-        missingInSource.removeAll(sourceNames);
         Set<String> missingInTarget = new LinkedHashSet<>(sourceNames);
         missingInTarget.removeAll(targetNames);
-        if (!missingInSource.isEmpty() || !missingInTarget.isEmpty()) {
-            throw new MigrationException("Schema mismatch: target tables without a source table " + missingInSource
-                    + "; source business tables missing from the target schema " + missingInTarget);
+        if (!missingInTarget.isEmpty()) {
+            throw new MigrationException("Schema mismatch: source business tables missing from the target schema " + missingInTarget);
         }
+        SchemaDiff diff = new SchemaDiff();
+        List<Table> sourceBacked = new ArrayList<>();
+        for (Table t : tables) {
+            if (sourceNames.contains(t.name)) {
+                sourceBacked.add(t);
+            } else {
+                // A newer official migration (e.g. V10) may create tables that did not exist in the old
+                // PostgreSQL release. They are never copied or checksummed; the caller enforces that they stay empty.
+                diff.targetOnlyTables.add(t.name);
+            }
+        }
+        tables.clear();
+        tables.addAll(sourceBacked);
         for (Table t : tables) {
             PgTable src = pgTables.get(t.name);
             Set<String> targetCols = new LinkedHashSet<>();
+            List<Column> sharedColumns = new ArrayList<>();
             for (Column c : t.columns) {
                 targetCols.add(c.name);
                 PgColumn pc = src.columns.get(c.name);
                 if (pc == null) {
-                    throw new MigrationException("Schema mismatch: target column " + t.name + "." + c.name + " does not exist in the PostgreSQL source");
+                    if (!c.myNullable && !c.myHasDefault && !c.myGenerated) {
+                        throw new MigrationException("Schema mismatch: target-only column " + t.name + "." + c.name + " (" + c.myColumnType
+                                + ") is NOT NULL without a default or generation expression; old rows cannot be copied safely");
+                    }
+                    TargetOnlyColumn extra = new TargetOnlyColumn();
+                    extra.table = t.name;
+                    extra.column = c.name;
+                    extra.mysqlType = c.myColumnType;
+                    extra.nullable = c.myNullable;
+                    extra.hasDefault = c.myHasDefault;
+                    extra.generated = c.myGenerated;
+                    extra.defaultValue = c.myDefault;
+                    diff.targetOnlyColumns.add(extra);
+                    // Omit this column from backup/copy/checksum so MySQL fills its default, NULL or generated value.
+                    continue;
                 }
                 c.pgType = pc.dataType;
                 c.pgNullable = pc.nullable;
@@ -452,6 +516,7 @@ public final class Schema {
                         warnings.add(t.name + "." + c.name + ": source numeric(" + pc.precision + "," + pc.scale + ") is wider than MySQL numeric(" + c.numPrecision + "," + c.numScale + "); verification rejects any rounding or overflow");
                     }
                 }
+                sharedColumns.add(c);
             }
             Set<String> sourceCols = new LinkedHashSet<>(src.columns.keySet());
             sourceCols.removeAll(targetCols);
@@ -461,8 +526,11 @@ public final class Schema {
             if (!src.pk.equals(t.pk)) {
                 throw new MigrationException("Primary key mismatch for table " + t.name + ": source " + src.pk + ", target " + t.pk);
             }
+            t.columns.clear();
+            t.columns.addAll(sharedColumns);
             computeExpectedAutoIncrement(pg, t);
         }
+        return diff;
     }
 
     private static void computeExpectedAutoIncrement(Connection pg, Table t) throws SQLException {

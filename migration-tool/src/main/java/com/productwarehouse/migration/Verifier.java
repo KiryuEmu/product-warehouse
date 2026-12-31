@@ -19,6 +19,7 @@ public final class Verifier {
         public boolean autoIncrementEqual = true;
         public boolean foreignKeysPassed = true;
         public boolean flywayPassed = true;
+        public boolean targetOnlyTablesEmpty = true;
         public boolean autoIncrementChecked;
         public long totalRows;
         public int foreignKeysChecked;
@@ -27,10 +28,18 @@ public final class Verifier {
         public int uniqueIndexes;
         public final List<String> flywayVersions = new ArrayList<>();
         public final List<String> failures = new ArrayList<>();
+        public final List<TargetOnlyTableResult> targetOnlyTables = new ArrayList<>();
+    }
+
+    public static final class TargetOnlyTableResult {
+        public String name;
+        public long rows;
+        public boolean empty;
     }
 
     public static Result verify(Connection mysql, String schema, List<Schema.Table> tables, List<Schema.ForeignKey> fks,
-                                boolean checkAutoIncrement, List<String> expectedFlywayVersions) throws SQLException {
+                                boolean checkAutoIncrement, List<String> expectedFlywayVersions,
+                                List<String> targetOnlyTables) throws SQLException {
         Result r = new Result();
         r.autoIncrementChecked = checkAutoIncrement;
 
@@ -94,6 +103,20 @@ public final class Verifier {
             r.uniqueIndexes += t.uniqueIndexes;
         }
 
+        // New official tables that have no old PostgreSQL counterpart must stay empty. They are not part of
+        // row-count/checksum totals (which cover source business tables only), but non-empty extra tables are rejected.
+        for (String name : targetOnlyTables) {
+            TargetOnlyTableResult tr = new TargetOnlyTableResult();
+            tr.name = name;
+            tr.rows = Schema.mysqlRowCount(mysql, schema, name);
+            tr.empty = tr.rows == 0;
+            r.targetOnlyTables.add(tr);
+            if (!tr.empty) {
+                r.targetOnlyTablesEmpty = false;
+                r.failures.add("Target-only official table " + name + " is not empty in " + schema + ": rows=" + tr.rows + " (it must stay empty)");
+            }
+        }
+
         // Foreign keys: every target FK must be present and no child row may reference a missing parent.
         int actualFkCount = Schema.mysqlForeignKeyCount(mysql, schema);
         r.foreignKeyConstraintsActual = actualFkCount;
@@ -134,7 +157,8 @@ public final class Verifier {
             r.failures.add("Flyway history mismatch in " + schema + ": expected=" + expectedFlywayVersions + ", actual=" + r.flywayVersions);
         }
 
-        r.passed = r.rowCountsEqual && r.checksumsEqual && r.autoIncrementEqual && r.foreignKeysPassed && r.flywayPassed;
+        r.passed = r.rowCountsEqual && r.checksumsEqual && r.autoIncrementEqual && r.foreignKeysPassed && r.flywayPassed
+                && r.targetOnlyTablesEmpty;
         return r;
     }
 }

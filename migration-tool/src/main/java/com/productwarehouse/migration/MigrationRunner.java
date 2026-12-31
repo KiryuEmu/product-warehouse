@@ -101,8 +101,26 @@ public final class MigrationRunner {
             try (Connection pg = openPgSnapshot(source)) {
                 report.sourceServerVersion = pg.getMetaData().getDatabaseProductVersion();
                 System.out.println("[INFO] PostgreSQL source server " + report.sourceServerVersion + " at " + source.host() + ":" + source.port() + " (read-only snapshot)");
-                Schema.mergeAndValidatePg(pg, tables, report.warnings);
-                System.out.println("[SCHEMA] source/target compatibility check passed for " + tables.size() + " business tables; warnings=" + report.warnings.size());
+                Schema.SchemaDiff diff = Schema.mergeAndValidatePg(pg, tables, report.warnings);
+                report.targetOnlyTables = diff.targetOnlyTables;
+                report.targetOnlyColumns = diff.targetOnlyColumns;
+                System.out.println("[SCHEMA] source/target compatibility check passed for " + tables.size() + " source business tables; warnings=" + report.warnings.size());
+                if (!diff.targetOnlyTables.isEmpty()) {
+                    System.out.println("[SCHEMA] target-only official tables (must stay empty, not copied): " + diff.targetOnlyTables);
+                    for (String name : diff.targetOnlyTables) {
+                        long rows = Schema.mysqlRowCount(admin, staging, name);
+                        if (rows > 0) {
+                            throw new MigrationException("Target-only official table " + name + " is not empty in staging schema " + staging
+                                    + " (rows=" + rows + "); refusing because newly introduced official tables must remain empty");
+                        }
+                    }
+                }
+                for (Schema.TargetOnlyColumn c : diff.targetOnlyColumns) {
+                    System.out.println("[SCHEMA] target-only column omitted from copy, MySQL supplies "
+                            + (c.generated ? "generated value" : c.nullable && !c.hasDefault ? "NULL" : "default")
+                            + ": " + c.table + "." + c.column + " " + c.mysqlType
+                            + (c.hasDefault ? " DEFAULT " + c.defaultValue : "") + (c.generated ? " (generated)" : ""));
+                }
                 for (String w : report.warnings) {
                     System.out.println("[WARN] " + w);
                 }
@@ -115,10 +133,10 @@ public final class MigrationRunner {
                 // 4) If the target already has tables and --replace-target was not given, accept only an exact match (idempotent rerun).
                 if (report.targetWasNonEmpty && !options.replaceTarget) {
                     boolean sameTables = Schema.mysqlBaseTables(admin, target.database()).equals(Schema.mysqlBaseTables(admin, staging));
-                    Verifier.Result existing = Verifier.verify(admin, target.database(), tables, fks, false, expectedFlyway);
+                    Verifier.Result existing = Verifier.verify(admin, target.database(), tables, fks, false, expectedFlyway, diff.targetOnlyTables);
                     report.verification = existing;
                     if (sameTables && existing.passed) {
-                        System.out.println("[INFO] target database " + target.database() + " already matches the source snapshot (rows, checksums, foreign keys, Flyway); nothing to do");
+                        System.out.println("[INFO] target database " + target.database() + " already matches the source snapshot (rows, checksums, foreign keys, Flyway, empty target-only tables); nothing to do");
                         report.status = "ALREADY_MIGRATED";
                         cleanupStaging(admin, staging);
                         stagingExists = false;
@@ -158,14 +176,15 @@ public final class MigrationRunner {
 
                 // 7) Strict verification on staging before anything becomes visible.
                 System.out.println("[INFO] verifying staging database (row counts, canonical checksums, AUTO_INCREMENT, foreign keys, Flyway)");
-                Verifier.Result stagingResult = Verifier.verify(admin, staging, tables, fks, true, expectedFlyway);
+                Verifier.Result stagingResult = Verifier.verify(admin, staging, tables, fks, true, expectedFlyway, diff.targetOnlyTables);
                 report.verification = stagingResult;
                 if (!stagingResult.passed) {
                     throw new MigrationException("Staging verification failed; target database was not modified: " + String.join("; ", stagingResult.failures));
                 }
                 System.out.println("[VERIFY] staging PASS tables=" + tables.size() + " rows=" + stagingResult.totalRows
                         + " fkConstraints=" + stagingResult.foreignKeysChecked + " orphans=" + stagingResult.orphanRows
-                        + " uniqueIndexes=" + stagingResult.uniqueIndexes);
+                        + " uniqueIndexes=" + stagingResult.uniqueIndexes
+                        + " targetOnlyTablesEmpty=" + stagingResult.targetOnlyTablesEmpty + " targetOnlyTables=" + diff.targetOnlyTables.size());
 
                 // 8) Atomic cutover. The existing target is destroyed only here, only after staging passed verification,
                 //    and only when --replace-target was explicitly supplied.
@@ -201,7 +220,7 @@ public final class MigrationRunner {
                 report.stagingDatabase = null;
 
                 // 9) Re-verify the final target database.
-                Verifier.Result finalResult = Verifier.verify(admin, target.database(), tables, fks, true, expectedFlyway);
+                Verifier.Result finalResult = Verifier.verify(admin, target.database(), tables, fks, true, expectedFlyway, diff.targetOnlyTables);
                 report.verification = finalResult;
                 if (!finalResult.passed) {
                     throw new MigrationException("Post-swap verification failed: " + String.join("; ", finalResult.failures)

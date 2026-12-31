@@ -2,7 +2,7 @@
 
 分支 `feature/v025-mysql-migration`（基于 `0323015`）。本目录是独立、可交付的 Windows 离线迁移工具 + 回归测试，不依赖 WSL/Docker 运行。
 
-> **版本边界（重要）**：本分支内嵌的 MySQL Flyway 迁移是 `V1–V9`（与 base `0323015` 一致）。主仓 v0.25.0 合并后的 V10 不在本分支。迁移到带 V10 的目标库时，请把主仓 `backend/src/main/resources/db/migration/mysql`（含 V10 的完整目录）通过 `--migrations <目录>` 传给工具；工具会用该目录在临时库执行 Flyway，再按执行后的真实表结构迁移数据。本工具按 `0323015` 的 V1–V9 实测，V10 场景未在本分支实测。
+> **版本说明（重要）**：本分支内嵌的 MySQL Flyway 迁移是 `V1–V9`（与 base `0323015` 一致）；主仓 v0.25.0 的 V10（`V10__network_sharing.sql`）尚未合入本分支。工具本身不硬编码表结构：它用 `--migrations <目录>` 在临时库实际执行该目录下的 Flyway 迁移，再按执行后的真实 MySQL 结构迁移数据。**V10 目录已实测通过**（见第 6 节）：向 v0.25.0 的 V10 结构升级时，请务必把主仓 `backend/src/main/resources/db/migration/mysql`（含 V10 的完整目录）传给 `--migrations`；不传时使用内嵌 V1–V9，仅供 V1–V9 目标或隔离验证。
 
 ## 1. 交付物
 
@@ -16,6 +16,7 @@
 | `src/test/resources/legacy-pg/V1..V9.sql` | 旧版 PostgreSQL 结构参考 |
 | `testdata/postgres-rich-seed.sql` | 覆盖全部 19 张业务表的丰富边界数据夹具（仅测试库使用） |
 | `test/run-e2e.ps1` | 自动化端到端回归（克隆旧库→注入夹具→迁移→幂等→失败回滚） |
+| `test/run-v10-e2e.ps1` | V10 端到端回归（需要 `--migrations` 指向含 V10 的主仓 Flyway 目录；覆盖新表保持为空、新列默认值、目标库篡改拒绝、`--replace-target` 与失败回滚） |
 | `pom.xml` | Java 21、Flyway 11.7.2、PostgreSQL JDBC、MySQL JDBC、Jackson、JUnit 5、maven-shade |
 
 测试夹具里的密码/凭证均为假字符串；真实密码只通过密码文件或环境变量传入，不写入仓库、日志或报告。
@@ -77,7 +78,7 @@ $report = "$backup\migration-report.json"
 
 - 旧 `.env` 中若没有明文 `POSTGRES_PASSWORD`、或密码含特殊字符解析异常，改用显式源参数：`--source-host 127.0.0.1 --source-port 25432 --source-db management_system --source-user pw_admin --source-password-file <pg密码文件>`。显式参数覆盖 `.env` 值。
 - 目标已是 v0.25.0 安装时，也可用 `--target-env <新安装目录>\.env` 取 target 连接信息，再按需覆盖参数。
-- 迁移到 V10 结构：追加 `--migrations "<主仓>\backend\src\main\resources\db\migration\mysql"`。
+- 迁移到 V10 结构（v0.25.0 发布路径）：追加 `--migrations "<主仓>\backend\src\main\resources\db\migration\mysql"`。工具会用该目录执行 V1–V10；V10 新增的 2 张表与 1 个默认值列的处理方式见第 5、6 节。
 - 目标库若已有数据且与源不同：工具默认**拒绝**（exit 1）并保留目标。只有明确要丢弃旧目标内容时才追加 `--replace-target`（它在临时库校验通过后才 `DROP DATABASE` 目标，见第 5、6 节）。
 - 密码文件使用完删除：`Remove-Item $tmp -Force`。
 
@@ -94,11 +95,15 @@ $r.verification.checksumsEqual              # True
 $r.verification.autoIncrementEqual          # True
 $r.verification.foreignKeys.passed          # True
 $r.verification.uniqueIndexes               # 36（本 schema）
-$r.verification.totalRows                   # 71（基线）/ 93（夹具）
+$r.verification.totalRows                   # 71（基线）/ 93（夹具）；只统计源端存在的业务表
+$r.verification.targetOnlyTablesEmpty       # True（V10：新增官方表必须为空）
+$r.verification.targetOnlyTables             # V10：network_shared_member/network_shop_import 的 rows 均为 0
+$r.targetOnlyEmptyTables                    # V10：["network_shared_member","network_shop_import"]
+$r.targetOnlyColumns                        # V10：[{table:"network_transfer_out", column:"package_kind", mysqlType:"varchar(16)", defaultValue:"PRODUCT", ...}]
 $r.backupDirectory; $r.backup.manifestSha256
 ```
 
-`SUCCESS` 要求：临时库校验全部通过 → 原子切换 → 最终目标库再次校验全部通过；`ALREADY_MIGRATED` 表示目标已与当前源快照（含行、checksum、外键、Flyway）完全一致，无操作、exit 0。
+`SUCCESS` 要求：临时库校验全部通过 → 原子切换 → 最终目标库再次校验全部通过；`ALREADY_MIGRATED` 表示目标已与当前源快照（含源表行、checksum、外键、Flyway、新增官方表为空）完全一致，无操作、exit 0。
 
 ### 3.5 切换与验收
 
@@ -141,14 +146,14 @@ $r.backupDirectory; $r.backup.manifestSha256
 
 ## 5. 工具做了什么（与约束差异处理）
 
-1. **临时 staging 库**：`<目标库>__mig_<8位随机hex>`，`utf8mb4 / utf8mb4_0900_as_cs`；用内嵌 Flyway（`classpath:db/migration/mysql`，或 `--migrations` 文件目录）执行 V1–V9/等价 SQL，关闭 `clean`。若 Flyway 种子数据已插入，复制前在 staging 执行 `TRUNCATE` 清空全部业务表（仅 staging，不触目标）。
+1. **临时 staging 库**：`<目标库>__mig_<8位随机hex>`，`utf8mb4 / utf8mb4_0900_as_cs`；用内嵌 Flyway 执行 `--migrations` 指定的迁移目录（缺省为内嵌的 V1–V9；v0.25.0 应指向含 V10 的主仓目录），关闭 `clean`。若 Flyway 种子数据已插入，复制前在 staging 执行 `TRUNCATE` 清空全部源端对应的业务表（仅 staging，不触目标；V10 新增官方表若被 Flyway 写入种子数据则不清理，而是在校验前明确拒绝）。
 2. **源快照**：JDBC 只读连接（`default_transaction_read_only=on`、`timezone=UTC`、`REPEATABLE READ`、`autoCommit=false`），不改源库。
-3. **结构兼容校验**：源 PostgreSQL `public` 业务表（排除 `flyway_schema_history`）与 MySQL 业务表必须**表集合完全相同、列集合完全相同、同名、主键列及顺序相同**；类型按映射检查（`bigint→bigint`、`integer→int/integer/bigint`、`smallint→smallint/int/tinyint`、`character varying→varchar`、`character→char/varchar`、`text→text系列`、`json/jsonb→json`、`numeric/decimal→decimal`、`timestamp (with/without tz)→datetime/timestamp`、`boolean→tinyint/bit`、`bytea→blob/varbinary系列`、`date→date`、`time→time`、`double precision→double`、`real→float/double`、`uuid→char/varchar`）；源列可空而目标 NOT NULL、字符长度/数值精度更窄只告警，复制时由 MySQL 严格模式拒绝问题行（不静默截断/舍入）。多出的旧 PG 业务表会导致 `Schema mismatch` 明确失败，需先在 MySQL schema 中处理或人工归档。
+3. **结构兼容校验（含 V10 增量）**：源 PostgreSQL `public` 业务表（排除 `flyway_schema_history`）必须全部存在于 MySQL 目标结构；每个源表需同名、同列名集合（源列需全部存在于目标）、同主键列及顺序，类型按映射检查（`bigint→bigint`、`integer→int/integer/bigint`、`smallint→smallint/int/tinyint`、`character varying→varchar`、`character→char/varchar`、`text→text系列`、`json/jsonb→json`、`numeric/decimal→decimal`、`timestamp (with/without tz)→datetime/timestamp`、`boolean→tinyint/bit`、`bytea→blob/varbinary系列`、`date→date`、`time→time`、`double precision→double`、`real→float/double`、`uuid→char/varchar`）。对目标多出的官方表（V10 的 `network_shared_member`、`network_shop_import`）：不复制、不计入行数/checksum，但必须是空表，staging 校验前、最终校验与幂等复验都会检查。对目标多出的列（V10 的 `network_transfer_out.package_kind VARCHAR(16) NOT NULL DEFAULT 'PRODUCT'`）：若可空、有 DEFAULT 或为生成列，则从备份/复制/校验列中排除，由 MySQL 在 `INSERT` 时为旧行填入默认值/NULL/生成值，并记录到报告；若是 NOT NULL 且无默认值/生成表达式则明确拒绝。源列可空而目标 NOT NULL、字符长度/数值精度更窄只告警，复制时由 MySQL 严格模式拒绝问题行（不静默截断/舍入）。目标结构缺少任一源业务表仍导致 `Schema mismatch` 明确失败。
 4. **备份**：见 4.1；带每表规范化 checksum（源端/备份端同算法）。
-5. **复制**：按表顺序（父表先）`INSERT` 全部列，保留原始自增 ID、外键值、主键；staging 单事务 + 批量 500；时间从 UTC 转为 `DATETIME(6)`，JSON 解析并规范化后写入 `JSON` 列，boolean→tinyint，bytea→blob（Base64 入参），DECIMAL 按精确十进制写入，NULL 保持 NULL。
+5. **复制**：按表顺序（父表先）`INSERT` 源表与目标表共享的全部列（目标新增列不写入，由 MySQL 填默认值/NULL/生成值），保留原始自增 ID、外键值、主键；staging 单事务 + 批量 500；时间从 UTC 转为 `DATETIME(6)`，JSON 解析并规范化后写入 `JSON` 列，boolean→tinyint，bytea→blob（Base64 入参），DECIMAL 按精确十进制写入，NULL 保持 NULL。
 6. **自增**：读取 PostgreSQL `MAX(id)+1` 与序列 `last_value/is_called` 的较大值，对 staging 设置 `AUTO_INCREMENT`；再核对 `information_schema.tables.auto_increment` 与期望一致。
-7. **校验**（staging 与最终目标各一次）：每表行数；每表规范化内容 checksum（源 PG 与 MySQL 用同一算法：按主键排序；PG 文本排序 `COLLATE "C"`、MySQL 文本主键 `CAST AS BINARY`；数字精确表示；JSON 键排序/数值规范化但区分 string/number/bool/null；时间统一 UTC 微秒；NULL 与空串区分）；AUTO_INCREMENT 值；外键约束数量与孤儿行（`LEFT JOIN ... IS NULL`）；`flyway_schema_history` 版本全部成功且与 staging 一致；并核对 MySQL 目标表集合等于 staging。
-8. **切换**：仅在 staging 全部校验通过后，`RENAME TABLE` 一次性移动全部表（含 `flyway_schema_history`）到目标库，随后复验最终库。旧 PG 全程只读。
+7. **校验**（staging、最终目标各一次；幂等复验一次）：对源端存在的业务表检查每表行数；每表共享列的规范化内容 checksum（源 PG 与 MySQL 用同一算法：按主键排序；PG 文本排序 `COLLATE "C"`、MySQL 文本主键 `CAST AS BINARY`；数字精确表示；JSON 键排序/数值规范化但区分 string/number/bool/null；时间统一 UTC 微秒；NULL 与空串区分；目标新增默认值列不参与 checksum）；AUTO_INCREMENT 值；外键约束数量与孤儿行（MySQL 全库，含 V10 新增外键，`LEFT JOIN ... IS NULL`）；`flyway_schema_history` 版本全部成功且与 staging 一致；核对 MySQL 目标表集合等于 staging；并对每个目标独有的官方表统计行数，要求为 0（`targetOnlyTablesEmpty`、`verification.targetOnlyTables`）。
+8. **切换**：仅在 staging 全部校验通过后，`RENAME TABLE` 一次性移动全部表（含 `flyway_schema_history` 及 V10 新增官方表）到目标库，随后复验最终库（含新增官方表为空）。旧 PG 全程只读。
 
 ## 6. 实测结果与证据（本机，2026-12-31）
 
@@ -160,17 +165,24 @@ $r.backupDirectory; $r.backup.manifestSha256
   - 第 2 次未改源未加 `--replace-target`：exit 0 `ALREADY_MIGRATED`，93 行、校验通过、`autoIncrementChecked=false`（无改动）。
   - 第 3 次先人为篡改目标（改标题、插入 id=999），加 `--replace-target` 重跑：exit 0 `SUCCESS`，旧目标被丢弃后由 staging 原子重建，篡改内容消失、自增一致（`backup-run3-replace-target/`、`replace-target-check.txt`）。
   - 第 4 次故障演练：在测试 PG 插入 `sys_user` id=101、用户名 `MIG_TESTER`（与已有 `mig_tester` 仅大小写不同；PG 唯一索引允许，MySQL `utf8mb4_0900_ai_ci` 唯一索引 `uk_sys_user_username` 冲突）：exit 1 `FAILED`，报错 `Copy failed for table sys_user near primary key 101 (3 rows processed): Duplicate entry 'MIG_TESTER' for key 'sys_user.uk_sys_user_username'`；目标 `pw_upgrade_failtest` 与 staging 均不存在，已有 `pw_upgrade_rich` 完好（92→目标未变），测试 PG 库随后删除、旧库仍为原始 0 商品/0 店铺/1 用户（`backup-run4-rollback-failure/`、`rollback-state-check.txt`）。
-- 最终 jar：`dist/product-warehouse-migration.jar` SHA256 `8a5be59f8e89db544175eb8e724f22bdf2130eeb1dcc2b790ef5f2c2750d8b67`；`build.cmd -Maven <mvn> -Offline`（含测试）`BUILD SUCCESS`：**8 tests，0 failures，0 errors**；`logs/verification/build.log`、`mvn-test.log`。
-- 自动化回归 `test/run-e2e.ps1`（对最终 dist jar 重跑）**PASS**：`logs/verification/e2e-script-run.log`、`e2e/20261231-123835/`。该脚本自身需要 WSL PostgreSQL 客户端和一台测试 MySQL（用 `-MysqlPasswordFile` 指定测试实例 root 密码；参数见脚本头注释），仅用于开发回归，不是交付给运维的运行依赖。
+- **V10 迁移（`--migrations` 指向主仓含 V10 的目录，2026-12-31 20:44 CST）**：`test/run-v10-e2e.ps1` 使用隔离的测试 PG 库（从旧库克隆后注入 93 行夹具，测试结束删除）和一次性 MySQL 目标库，针对最终 jar 运行主仓 V1–V10，**全部 PASS**；证据在 `logs/verification/v10-e2e/20261231-124421/`、`logs/verification/v10-e2e-run.log`：
+  - 全新迁移 `01-fresh`：exit 0 `SUCCESS`；源端 19 张业务表 / **93 行**；Flyway 执行 **V1–V10**（10 个迁移），目标库共 **22 张表**（19 源表 + V10 新增 `network_shared_member`、`network_shop_import` + `flyway_schema_history`）；行数相等、checksum 相等、自增全部一致（checked=true）、外键 **28** 约束 / **0** 孤儿、唯一索引 **36**；`targetOnlyTablesEmpty=true`，2 张新增官方表行数均为 0；`targetOnlyColumns` 仅 `network_transfer_out.package_kind varchar(16) NOT NULL DEFAULT 'PRODUCT'`，2 行 `network_transfer_out` 的 `package_kind` 均为 `PRODUCT`；备份 19 表 / 93 行 / 12076 字节，manifest SHA256 `7b281495417f15571562b9f4d94a7718f18580acd9b84a52d1b544954fba7ab0`；控制台记录 `[SCHEMA] source/target compatibility check passed for 19 source business tables; warnings=0`。
+  - 幂等重跑 `02-idempotent`：exit 0 `ALREADY_MIGRATED`；仍为 93 行、19 表，checksum/外键/Flyway V1–V10/新增表为空全部通过，`autoIncrementChecked=false`（无改动）。
+  - 篡改目标被拒绝 `03-refuse-nonempty-extra-table`：把目标 `product.id=100` 标题改为 `E2E-TAMPER-TITLE` 并向 `network_shared_member` 插入 1 行后，不带 `--replace-target` 重跑：exit 1 `FAILED`，错误含 `Content checksum mismatch for product...` 与 `Target-only official table network_shared_member is not empty in pw_migration_e2e_v10_target: rows=1 (it must stay empty)`；报告 `verification.targetOnlyTablesEmpty=false`、`targetOnlyTables` 显示该表 `rows=1`；目标仍保留篡改后的标题与那 1 行（未被修改），staging 已清理。
+  - `04-replace-target`：对上述被篡改目标显式加 `--replace-target`：exit 0 `SUCCESS`，`target.replacedByFlag=true`，重新得到 19 表 / 93 行、全部校验通过、2 张新增表均 0 行、商品标题恢复原值、`network_transfer_out.package_kind='PRODUCT'` 仍为 2 行。
+  - 失败回滚 `05-rollback`：向测试 PG 的 `sys_user` 插入 `id=101, username='MIG_TESTER'` 触发 MySQL 大小写不敏感唯一键冲突：exit 1 `FAILED`，错误 `Copy failed for table sys_user near primary key 101 (3 rows processed): Duplicate entry 'MIG_TESTER' for key 'sys_user.uk_sys_user_username'`；回滚目标库与 staging 均不存在（information_schema 计数 0），已有 V10 目标仍完好（product=1、network_shared_member=0），没有残留 staging 库；测试 PG 库与临时目标库随后清理。
+  - 对最终 jar 的 V1–V9 回归 `test/run-e2e.ps1` 也再次 **PASS**（`logs/verification/v1-v9-regression-after-v10.log`、`e2e/20261231-124452/`）：全新 19 表/93 行、幂等 `ALREADY_MIGRATED`、失败回滚，确认 V10 兼容改动未破坏原路径。
+- 最终 jar：`dist/product-warehouse-migration.jar` SHA256 `15b4b304c9cdf20e3034f1b8dbdadb58cd397112f2616625460f61ca74d11f08`（7204089 字节）；`build.cmd -Maven <mvn> -Offline`（含 JUnit）`BUILD SUCCESS`：**8 tests，0 failures，0 errors**；证据 `logs/verification/v10-build.log`，另单独运行 Maven `test` 通过（`logs/verification/v10-mvn-test.log`）。
+- 自动化回归 `test/run-e2e.ps1` / `test/run-v10-e2e.ps1` 自身需要 WSL PostgreSQL 客户端（仅测试脚本用 `psql`/`pg_dump` 克隆旧库副本）和一台测试 MySQL（用 `-MysqlPasswordFile` 指定测试实例 root 密码；参数见脚本头注释），仅用于开发回归，不是交付给运维的运行依赖。迁移工具本身运行时不依赖 WSL/Docker。
 
 ## 7. 限制与未解决风险
 
 1. **排序规则导致唯一键冲突**：MySQL schema 中文本列使用 `utf8mb4_0900_ai_ci`（大小写/重音不敏感），PostgreSQL 唯一约束默认区分大小写。源库若存在仅大小写/重音不同的用户名、店铺名、handle 等唯一键值，迁移会在复制阶段失败并安全回滚（已实测）。处理：迁移前在新旧库核出重复并在源端人工改名/合并（本工具不自动改写业务数据）；或由后端评审调整 schema 排序规则（超出本工具范围）。
-2. **严格结构对齐**：旧 PG `public` 中任何未出现在目标 MySQL schema 的业务表（历史遗留/手工表）都会导致 `Schema mismatch` 拒绝；需归档到其他 schema 或纳入经评审的新迁移。源列多/少、列名不同、主键定义不同同样拒绝。工具只比较列集合与主键，不逐项比对可空性/默认值/索引定义，只对长度/精度变窄告警。
+2. **结构兼容边界**：源 PG `public` 中任何未出现在目标 MySQL schema 的业务表（历史遗留/手工表）都会导致 `Schema mismatch` 拒绝；需归档到其他 schema 或纳入经评审的新迁移。目标多出的表按“后续官方迁移新增表”处理，仅在其为空时接受（不额外验证它是否真由官方 Flyway 创建；含业务数据则拒绝）。目标多出的列仅在可空、有默认值或为生成列时接受并由 MySQL 为旧行填值，NOT NULL 且无默认值/生成表达式会拒绝；列名不同、主键定义不同同样拒绝。工具只比较列集合与主键，不逐项比对可空性/默认值/索引定义（新增列的可填值能力除外），只对长度/精度变窄告警；不逐行核对新增默认值列的实际取值（依赖 MySQL 对省略列的默认值/生成语义）。
 3. **类型覆盖**：真实 v0.25 schema 未含 boolean/bytea/date 列；这些映射已实现但本分支只在代码/JUnit 层覆盖，未在真实表上跑通端到端。极宽数值超出 MySQL `DECIMAL` 精度、超长文本/二进制会由严格模式报错回滚而不是截断。
 4. **时间与业务语义**：所有 `timestamptz` 转为 UTC `datetime(6)` 存储（原时区偏移信息丢失，显示时区由应用决定）；`timestamptz` 以外的无时区 timestamp 也统一按 UTC 写出，需与后端约定一致（实测抽查正确）。JSON 以语义规范化比较（键顺序、数值写法差异不算变更），不保证原始文本字节级一致。generated/trigger/序列对象不迁移，只重置自增初值；不迁移 PG 扩展、视图、函数、权限角色等。
 5. **备份不是自动恢复脚本**：只读导出 JSONL/manifest；回滚依赖保留旧 PostgreSQL 与旧安装。切换后新写入 MySQL 的数据不会回到 PG，需要业务侧另行处理。
-6. **版本 V10**：本分支未合入 V10，内嵌 V1–V9；迁移 v0.25.0 的 V10 库需 `--migrations` 指向含 V10 的目录并经一次预演验证（V10 的新表/列会被如实读取；若 V10 改变了旧列类型或主键导致超出现有映射规则，工具会明确拒绝）。请 lead 在主仓合并后做一次 V10 端到端预演（用临时库 + 旧库副本）再开放正式升级。
+6. **版本边界与 V10**：本分支未合入 V10 文件，内嵌 V1–V9；迁移 v0.25.0 的 V10 库必须通过 `--migrations` 指向含 V10 的主仓目录。本次已用主仓 V1–V10 目录在“旧库克隆 + 93 行夹具”上实测通过（新增表保持空、新增默认值列由 MySQL 填 `PRODUCT`、28 个外键、幂等/替换/失败回滚）；尚未在真实生产数据体量或真实生产旧库全量副本上演练，正式升级前建议做一次生产备份副本预演。未来若官方迁移新增 NOT NULL 无默认值列、修改旧列类型/主键，或向新增表写入种子数据，工具会明确拒绝，需要人工制定数据回填/结构适配方案，不在当前自动迁移范围内。
 7. **停机与并发**：工具不负责停写；快照隔离保证一致性但应用若持续写入则迁移期间新数据不会同步。不要并发运行同一目标的迁移（有 `GET_LOCK`，15 秒等待）。
 8. **性能**：逐表 `INSERT` 批量 500，适合当前小体量（不足百行）；大数据量（百万行）未做性能验证，可能需更长时间窗口。运行 jar 不显式限制堆内存，默认 JDK 21 即可；`build.ps1` 中的低内存参数只影响本机构建。
 
@@ -197,6 +209,9 @@ mysql --host <新主机> --port 3306 --user root --password --default-character-
 cd migration-tool; & 'D:\dev-tools\apache-maven-3.9.16\bin\mvn.cmd' -o -B test
 # 端到端回归（会通过 WSL 在旧 PG 集群创建/删除隔离测试库 pw_migration_e2e_test，并清理自己的测试 MySQL 库；不改旧库 management_system）
 .\migration-tool\test\run-e2e.ps1 -SourceEnv 'E:\ProductWarehouse\.env' -MysqlPasswordFile '<测试MySQL root密码文件>' -MysqlPort 33306
+# V10 端到端回归（创建/清理独立测试 PG 库 pw_migration_e2e_v10_test 与一次性 MySQL 目标库；需要主仓含 V10 的 Flyway 目录）
+.\migration-tool\test\run-v10-e2e.ps1 -SourceEnv 'E:\ProductWarehouse\.env' -MysqlPasswordFile '<测试MySQL root密码文件>' -MysqlPort 33306 `
+  -MigrationsDir '<主仓>\backend\src\main\resources\db\migration\mysql'
 ```
 
 E2E 默认使用本机 `E:\DSH WorkState\tools\mysql-native\mysql-8.4.11-winx64\bin\mysql.exe`、WSL 发行版 `UbuntuDev` 的 `psql`；换机器时用参数覆盖。日志与报告在 `logs/verification/`（gitignored，不随提交分发）。
