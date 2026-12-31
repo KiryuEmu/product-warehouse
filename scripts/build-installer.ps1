@@ -77,7 +77,7 @@ Assert-File $csc 'C# compiler'
 $launcherSource = Join-Path $root 'launcher\OneClickLauncher.cs'
 Assert-File $launcherSource 'Launcher source'
 $runtimeSource = Join-Path $root 'installer\runtime'
-foreach ($name in @('frontend-server.mjs', 'docker-compose.runtime.yml', 'one-click-start.ps1', 'setup-runtime.ps1')) {
+foreach ($name in @('frontend-server.mjs', 'docker-compose.runtime.yml', 'one-click-start.ps1', 'stop-installed.ps1', 'setup-runtime.ps1')) {
     Assert-File (Join-Path $runtimeSource $name) "Runtime source $name"
 }
 $runtimeConfig = Join-Path $root 'scripts\runtime-config.ps1'
@@ -123,6 +123,7 @@ Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $stage 'runtime\node\nod
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'frontend-server.mjs') -Destination (Join-Path $stage 'server\frontend-server.mjs') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'docker-compose.runtime.yml') -Destination (Join-Path $stage 'server\docker-compose.runtime.yml') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'one-click-start.ps1') -Destination (Join-Path $stage 'scripts\one-click-start.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $runtimeSource 'stop-installed.ps1') -Destination (Join-Path $stage 'scripts\stop-installed.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'setup-runtime.ps1') -Destination (Join-Path $stage 'scripts\setup-runtime.ps1') -Force
 Copy-Item -LiteralPath $runtimeConfig -Destination (Join-Path $stage 'scripts\runtime-config.ps1') -Force
 

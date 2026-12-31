@@ -105,12 +105,23 @@ FunctionEnd
 Section "产品仓库程序文件" SecCore
   SectionIn RO
 
-  ; An overlay install replaces code only. Stop the previously installed
-  ; processes before touching locked executables/jars; never stop unrelated PIDs.
+  ; An overlay install replaces code only. Always use the new package's stop
+  ; helper (not the bugs of an older installed script) and verify it really
+  ; stopped java/node. If a same-user old service is elevated, the helper asks
+  ; Windows for elevation and retries. Never proceed over locked files.
   IfFileExists "$INSTDIR\scripts\one-click-start.ps1" 0 noOldStop
     DetailPrint "正在停止旧版本后台服务..."
-    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\one-click-start.ps1" -Stop -NoPause'
+    InitPluginsDir
+    File /oname=$PLUGINSDIR\stop-installed.ps1 "${STAGE_DIR}\scripts\stop-installed.ps1"
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-installed.ps1" -InstallRoot "$INSTDIR"'
     Pop $0
+    ${If} $0 != "0"
+      DetailPrint "旧版本后台服务仍未停止（退出码 $0），本次安装已中止，原有程序文件未被覆盖。"
+      SetErrorLevel 2
+      IfSilent stopFailedSilent
+      MessageBox MB_OK|MB_ICONSTOP "无法停止仍占用程序文件的旧版本后台服务（退出码 $0）。$\r$\n$\r$\n请在弹出管理员确认时选择“是”；若已取消，请重新运行安装程序并授权，或先退出产品仓库后再试。$\r$\n$\r$\n本次没有覆盖任何程序文件。详情：$INSTDIR\logs\pre-upgrade-stop.log"
+      Abort
+    ${EndIf}
   noOldStop:
 
   DetailPrint "正在更新程序文件（保留 .env、data、logs 与数据库卷）..."
@@ -190,6 +201,10 @@ Section "产品仓库程序文件" SecCore
         MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已安装，但运行环境准备未完成（退出码 $RuntimeSetupResult）。$\r$\n$\r$\n请查看 $INSTDIR\logs\setup-runtime.log，然后再次启动产品仓库或重新运行安装程序以自动重试。也可参照 README-INSTALL.txt 手工准备 WSL 2 与 Docker Desktop。"
     ${EndIf}
   ${EndIf}
+  Goto runtimeSetupDone
+stopFailedSilent:
+  Abort
+runtimeSetupDone:
 SectionEnd
 
 Section "Uninstall"

@@ -141,7 +141,7 @@ async function onCommand(command: string | number | object) {
 
       <div v-show="!collapsed" class="aside-foot">
         <div class="mock-badge"><span class="dot"></span>多平台适配 · 微信小店官方同步</div>
-      <p>Product Warehouse v0.24.0</p>
+      <p>Product Warehouse v0.24.1</p>
       </div>
       <div v-show="collapsed" class="aside-foot mini">v0.9</div>
     </aside>

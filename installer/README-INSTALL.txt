@@ -1,7 +1,7 @@
 产品仓库管理系统 · Windows 安装版使用说明
 ============================================
 
-版本：v0.24.0（2026-12-31）
+版本：v0.24.1（2026-12-31）
 本版修复并完善「首次安装自动准备运行环境」：自动启用所需的 Windows 虚拟化
 功能、WSL 2，自动安装或修复 Docker Desktop，并自动配置 Docker Desktop CLI。
 需要重启时安装向导会保存待续接状态，不再误报“运行环境准备未完成（退出码1）”；
@@ -12,9 +12,13 @@
 被占用时自动选择空闲端口并同步数据库连接、跨域来源与前端代理。已有健康 Docker
 （含兼容的非 Desktop 引擎）、已有配置/密钥、数据与专属数据库卷保持不变。
 
+v0.24.1 覆盖升级热修：当旧版后端或前端以管理员身份运行时，启动器会请求管理员授权
+后可靠停止旧进程；若无法停止，安装向导会明确停止并保留原文件，不再继续复制出
+两个 JAR。再次启动或重跑安装程序即可恢复，无需手工删除数据或配置。
+
 一、首次安装向导（推荐）
 ------------------------
-1. 双击 ProductWarehouse-Setup-0.24.0.exe，按向导选安装目录（默认当前用户目录，
+1. 双击 ProductWarehouse-Setup-0.24.1.exe，按向导选安装目录（默认当前用户目录，
    安装程序文件本身不需要管理员权限）。
 2. 复制完程序文件后，安装程序自动运行随包的 scripts\setup-runtime.ps1 -EnsureReady，
    检查虚拟化固件/Windows 可选功能、WSL 与 Docker 引擎：
@@ -106,7 +110,7 @@ APP_COMPOSE_PROJECT_NAME 区分安装实例的容器和卷。仍可主动在停�
 7. 应用启动后打不开：看 logs\launcher.log 是否 READY，检查 Docker 引擎与端口占用；
    如启动后出现“Docker daemon is not ready”，先确认 Docker 可用再重试。
 8. 已安装 Docker Desktop 但终端提示找不到 docker：
-   v0.24.0 安装/启动时会自动补全 CLI 环境。请先打开一次 Docker Desktop 等待引擎
+   v0.24.1 安装/启动时会自动补全 CLI 环境。请先打开一次 Docker Desktop 等待引擎
    就绪，再新开一个终端验证 docker version 与 docker compose version；并查看
    logs\setup-runtime.log 中 Desktop CLI 的发现或修复记录。无需删除已安装程序。
 9. 停止、状态与清理（安装目录 scripts\one-click-start.ps1）：

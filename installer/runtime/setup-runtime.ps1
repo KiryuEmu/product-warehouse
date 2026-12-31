@@ -10,7 +10,8 @@ daemon.
 
 Exit codes used by the installer and launcher:
   0    Docker + Compose v2 are ready
-  3010 Windows must restart; launch Product Warehouse again afterwards
+  3010 an action performed by this setup requires Windows to restart;
+       launch Product Warehouse again afterwards
   5    the UAC prompt was cancelled or elevation was unavailable
   1    setup failed; details are in logs\setup-runtime.log
 #>
@@ -109,20 +110,29 @@ function Test-SetupAdministrator {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-function Test-SetupPendingRestart {
+function Get-SetupPendingRestartSources {
+    # These are OS-wide flags, not a receipt for work done by Product Warehouse.
+    # They can remain set by an unrelated update or a pending file rename even
+    # after several restarts. Report them for diagnostics, but never use them
+    # to block a repair or to claim that this application needs another reboot.
+    $sources = @()
     foreach ($path in @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+        @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'; Name = 'CBS RebootPending' },
+        @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'; Name = 'Windows Update RebootRequired' }
     )) {
-        try { if (Test-Path -LiteralPath $path) { return $true } } catch { }
+        try { if (Test-Path -LiteralPath $path.Path) { $sources += $path.Name } } catch { }
     }
     try {
         $sessionManager = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction Stop
         $pending = $sessionManager.PSObject.Properties['PendingFileRenameOperations']
-        if ($pending -and @($pending.Value).Count -gt 0) { return $true }
+        if ($pending -and @($pending.Value).Count -gt 0) { $sources += 'PendingFileRenameOperations' }
     }
     catch { }
-    return $false
+    return @($sources)
+}
+
+function Test-SetupPendingRestart {
+    return (@(Get-SetupPendingRestartSources).Count -gt 0)
 }
 
 function Find-SetupDockerDesktop {
@@ -264,6 +274,7 @@ function Get-SetupHostState {
         catch { $pluginDirectory = '' }
     }
     $probe = Get-SetupDockerProbe -Cli $cli
+    $restartSources = @(Get-SetupPendingRestartSources)
     return [pscustomobject][ordered]@{
         checkedAt = (Get-Date).ToString('o')
         isAdministrator = $isAdmin
@@ -288,7 +299,8 @@ function Get-SetupHostState {
         composeReady = [bool]$probe.ComposeReady
         composeVersion = [string]$probe.ComposeVersion
         ready = [bool]($probe.Ready -and $probe.ComposeReady)
-        restartPending = [bool](Test-SetupPendingRestart)
+        restartPending = [bool]($restartSources.Count -gt 0)
+        restartPendingSources = $restartSources
     }
 }
 
@@ -305,10 +317,6 @@ function Get-SetupPlan {
     )
     if ($State.DockerReady -and $State.ComposeReady) {
         return New-SetupPlan -Outcome 'Ready' -Message 'Docker engine and Compose v2 are already available; no changes are needed.'
-    }
-    $restartProperty = $State.PSObject.Properties['restartPending']
-    if ($restartProperty -and [bool]$restartProperty.Value) {
-        return New-SetupPlan -Outcome 'RestartRequired' -Message 'Windows is waiting for a restart to finish updating virtualization components. Restart Windows, then launch Product Warehouse again; setup resumes automatically.'
     }
     if ($State.DockerReady -and -not $State.ComposeReady) {
         return New-SetupPlan -Outcome 'Blocked' -Message 'Docker is running, but the Docker Compose v2 plugin is missing. Install the Compose plugin or repair Docker Desktop, then retry.'
@@ -398,6 +406,7 @@ function Initialize-SetupWsl {
             @{ Label = 'wsl --update'; Arguments = @('--update') }
         )
         $lastOutput = ''
+        $restartPossible = $false
         foreach ($attempt in $attempts) {
             Write-SetupLog ("Trying {0}..." -f $attempt.Label)
             $result = Invoke-SetupNative -FilePath $wsl -Arguments $attempt.Arguments
@@ -410,14 +419,23 @@ function Initialize-SetupWsl {
                 Write-SetupLog ("WSL runtime is ready: {0}" -f $info.Version)
                 return [pscustomobject]@{ Ready = $true; RestartRequired = $false; Version = [string]$info.Version }
             }
-            $needsRestart = [bool]($result.ExitCode -in @(0, 3010, 1641) -or
-                (Test-SetupPendingRestart) -or
-                ($lastOutput -match '(?i)restart|reboot'))
-            if ($needsRestart) {
-                Write-SetupLog 'WSL has been installed but Windows must restart before the WSL 2 runtime can be queried. No Docker Desktop installation is attempted in this boot.' 'WARN'
+            if (($result.ExitCode -in @(3010, 1641)) -or ($lastOutput -match '(?i)restart|reboot')) {
+                Write-SetupLog ("{0} explicitly reported that Windows must restart before WSL can be used. No Docker Desktop installation is attempted in this boot." -f $attempt.Label) 'WARN'
                 return [pscustomobject]@{ Ready = $false; RestartRequired = $true; Version = '' }
             }
+            if ($result.ExitCode -eq 0) {
+                # Some inbox WSL versions return 0 after staging a component but
+                # leave --version unavailable. Do not stop here: a later update
+                # attempt can finish the installation without a reboot. Remember
+                # this attempt and only ask for a restart after all supported
+                # installation/update paths have been tried.
+                $restartPossible = $true
+            }
             Write-SetupLog ("{0} did not make WSL ready; trying the next supported installation path." -f $attempt.Label) 'WARN'
+        }
+        if ($restartPossible) {
+            Write-SetupLog 'WSL installation/update completed but the runtime is still not queryable after all supported attempts. Windows may need one restart to activate it; no unrelated OS reboot flag was used to reach this result.' 'WARN'
+            return [pscustomobject]@{ Ready = $false; RestartRequired = $true; Version = '' }
         }
         throw ("WSL runtime setup failed after install and update attempts. Check Windows Update/network access, then run 'wsl --install --no-distribution' manually. Last output: {0}" -f $lastOutput)
     }
@@ -608,6 +626,9 @@ function Invoke-SetupMain {
     if (-not $CheckOnly -and -not $EnsureReady) { $CheckOnly = $true }
     Write-SetupLog ("Product Warehouse host setup starting: mode={0}, admin={1}." -f $(if ($CheckOnly) { 'check' } else { 'ensure' }), (Test-SetupAdministrator))
     $state = Get-SetupHostState
+    if ($state.PSObject.Properties['restartPendingSources'] -and @($state.restartPendingSources).Count -gt 0) {
+        Write-SetupLog ("Windows has OS-level pending restart flags ({0}). They can be stale or unrelated; they are diagnostic only and will not block Docker runtime repair or trigger another restart by themselves." -f (@($state.restartPendingSources) -join '; ')) 'WARN'
+    }
 
     if ($CheckOnly) {
         Write-SetupLog ("Check result: ready={0}; Docker={1}; Compose={2}; WSL={3}; features={4}; DockerDesktop={5}." -f $state.ready, $state.dockerReady, $state.composeReady, $state.wslReady, $state.featuresReady, $state.dockerDesktopInstalled)

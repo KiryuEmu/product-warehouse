@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace ProductWarehouse.Launcher
@@ -11,6 +12,39 @@ namespace ProductWarehouse.Launcher
     /// </summary>
     internal static class Program
     {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int MessageBox(IntPtr owner, string text, string caption, uint type);
+
+        private static void ShowStartupError(string root, int exitCode)
+        {
+            // A /target:winexe has no visible console. Without this dialog an error
+            // in first-run preparation only looks like a brief flash and the user
+            // cannot tell whether to retry, restart, or send a log.
+            string logPath = Path.Combine(root, "logs", "launcher.log");
+            string errorLine = "";
+            try
+            {
+                if (File.Exists(logPath))
+                {
+                    foreach (string line in File.ReadAllLines(logPath, Encoding.UTF8))
+                    {
+                        if (line.IndexOf("[ERROR]", StringComparison.OrdinalIgnoreCase) >= 0)
+                            errorLine = line.Trim();
+                    }
+                }
+            }
+            catch
+            {
+            }
+            string message = "产品仓库未能启动。\r\n\r\n"
+                + (string.IsNullOrEmpty(errorLine) ? "环境准备或服务启动未完成。" : errorLine)
+                + "\r\n\r\n请查看日志：\r\n" + logPath
+                + "\r\n\r\n环境尚未就绪时，再次双击桌面图标会继续自动准备；无需删除 .env、素材或数据库卷。";
+            string caption = exitCode == 3010 ? "产品仓库 · 需要重启 Windows" : "产品仓库 · 启动未完成";
+            try { MessageBox(IntPtr.Zero, message, caption, 0x00000010u | 0x00010000u); }
+            catch { }
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
@@ -96,6 +130,11 @@ namespace ProductWarehouse.Launcher
             catch (Exception ex)
             {
                 Console.WriteLine("启动器无法运行：" + ex.Message);
+            }
+
+            if (exitCode != 0 && !stop && !noBrowser)
+            {
+                ShowStartupError(root, exitCode);
             }
 
             if (!noPause && !Console.IsInputRedirected)

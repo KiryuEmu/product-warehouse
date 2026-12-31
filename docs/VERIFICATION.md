@@ -1,6 +1,35 @@
-# 产品仓库管理系统 — 验证报告（v0.24.0，2026-12-31）
+# 产品仓库管理系统 — 验证报告（v0.24.1，2026-12-31）
 
-## v0.24.0 当前：首次安装自动准备修复与 Docker Desktop CLI 配置（仅本地未推送）
+## v0.24.1 当前：旧服务未退出导致覆盖升级出现双 JAR 的热修（仅本地未推送）
+
+### A. 用户现象、根因与修复
+
+- 用户反馈在 Windows 新机首次启动卡在 `Checking Windows virtualization/WSL and Docker runtime (first-run preparation)...`，之后闪退；日志多次显示 `Plan: RestartRequired; actions: none`，重启后仍失败。该机实际 `logs\setup-runtime.log` 与 `logs\launcher.log` 未取得，不能断言其全部根因；本地针对同一类启动/升级链路复现并修复了可确定的缺陷。
+- **本地复现根因**：旧后端以管理员身份运行，普通权限的停止逻辑 `taskkill /T /F` 报“拒绝访问”，旧代码却仍记录“Stopped backend”、删除 PID 文件并返回成功；NSIS 继续覆盖 `app`，留下 `product-warehouse-backend-0.24.0.jar` 和 `...0.24.1.jar`；下一次启动检测到 2 个 JAR，后端立即退出，图形启动器在等待 Docker 后未处理该退出。另一个触发因素是旧 v0.24.0 启动器卡在等待 Docker 过程中没有可见进展，容易误以为无响应。
+- `installer/runtime/stop-installed.ps1`（新）：只读查询真实进程、实际端口与 PID；同权限停止，失败时请求 UAC 高权停止；只有确认进程退出与端口释放才返回 0，不能确认停止返回 2，取消提权/失败不删除原文件；不清数据、`.env`、数据库卷。
+- `installer/ProductWarehouse.nsi`：覆盖前用 native `nsExec` 调用该 helper；非零立即 `Abort` 安装，不删除可工作的旧后端/前端，不再产生半升级双 JAR；不修改业务数据。
+- `installer/runtime/one-click-start.ps1`：Stop 同样进行真实退出检查与 UAC 重试；升级中止时旧 PID 记录保留，避免下次误报“未运行”；启动日志在控制台也输出；等待 Docker 期间向日志输出心跳；新增 `scripts/test-runtime-stop.ps1`。
+- 版本：`backend/pom.xml`、`application.yml`、`frontend/package.json`、`LoginView.vue`、`MainLayout.vue`、`SetupView.vue`、`scripts/build-installer.ps1` 统一 0.24.1。业务 Java、API（64）、数据库迁移（V1–V9）未改。源码与安装运行仍 PowerShell 5.1；两份 one-click 脚本保持 UTF-8 BOM。
+
+### B. 自动化测试与最终构建
+
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 后端全量测试 | **92 tests，0 failures/errors/skipped，BUILD SUCCESS**（低内存主机限制 Maven/fork 堆） | `logs\verification\backend-v0241-test.log` |
+| 后端最终打包 | `product-warehouse-backend-0.24.1.jar` **69,293,838 B**，SHA-256 `cb7b62b4fe0cd36c6be70401478a3aa74fc1caaa7afe23db0027fcb2505ccf69`，exit0 | `logs\verification\backend-v0241-package.log` |
+| 前端生产构建 | exit0，1759 modules，6.86s；保留既有大 chunk 警告 | `logs\verification\frontend-v0241-build.log` |
+| 最终脚本回归 | runtime-config **65 assertions**、runtime-setup **30**、docker-config **13**、runtime-stop **5** 全 exit0；PS5.1 语法检查 `one-click-start.ps1` 与 `stop-installed.ps1` 0 errors | `logs\verification\v0241-final-test-*.log` |
+| 最终安装包 | exit0；`dist\installer\ProductWarehouse-Setup-0.24.1.exe` **118,820,876 B**，SHA-256 `a9c0f7945b3e30ffeaa8c32ce0badee8ffa3f50a66099d8e33972fdcad48a55e`；`.sha256` 与 manifest 一致（version 0.24.1，stagedPayloadBytes 226,497,127，builtAtUtc `2026-12-31T09:34:28.3905525Z`） | `logs\verification\v0241-installer-final.log`、manifest |
+
+### C. 真实权限边界与最终安装验证
+
+1. **拒绝访问→UAC→真实停止**：本机先启动旧 v0.24.1 的普通实例，再用分离的管理员上下文启动实例（旧 PID 19920/29428 为高权进程）；普通权限 `ProductWarehouse.exe -Stop -NoPause` 观测到 `taskkill` 拒绝访问，随后日志 `Requesting administrator permission...`，最终 `Stopped frontend process 29428`、`Stopped backend process 19920`、停止成功。高权实例上的新安装亦真实走提权停止并 exit0。
+2. **覆盖升级最终制品**：最终包以同哈希短路径副本 `E:\PWSetup-v0241-final.exe` `/S /D=E:\ProductWarehouse` 覆盖正以普通权限运行的 v0.24.1（旧后台 27692、前端 25028）。**exit0，26.55s**；`setup-runtime.log` 17:34:55 mode=ensure/admin=False → 17:35:01 Plan Ready/actions none/Host runtime ready；安装后 `VERSION=0.24.1`，`app` 仅 `product-warehouse-backend-0.24.1.jar`（长度及 SHA-256 与源一致）。短路径副本已删除。
+3. **最终启动与完整性**：从最终安装根官方 `ProductWarehouse.exe -NoBrowser` 启动：`17:35:12 Checking ...` → `17:35:16 Host runtime preparation reports Docker and Compose v2 ready.` → `17:35:28 READY v0.24.1: http://127.0.0.1:5173/ (backend 14152, frontend 23348)`。HTTP `8080/actuator/health`=200 `{"status":"UP"}`、`/actuator/info`=200 `app.version=0.24.1`、前端200且标题“产品仓库”。安装根 `one-click-start.ps1`、`setup-runtime.ps1`、`stop-installed.ps1`、`runtime-config.ps1`、`README-INSTALL.txt`、唯一 JAR 与交付源 SHA-256 全部一致；PostgreSQL/Redis 保留健康。**最终安装版当前本地保持运行。**
+4. **边界**：本机原已有健康 WSL/Docker；没有用户那台机的日志/远程复测，不能保证所有现场均仅此根因。已实测的是本地旧进程以管理员运行时的拒绝访问、UAC 停止及真实覆盖；未在本次实际执行卸载、全新机 DISM/WSL/Docker 下载安装或 Windows 重启。新机若仍异常，请先保留安装根 `logs\launcher.log`、`logs\setup-runtime.log`、`logs\backend.out.log`、`logs\backend.err.log`，不要先删除 `.env`、数据或数据库卷。
+5. **文档与 Git**：README、HANDOFF、INSTALLER、PRODUCT_SUMMARY、GITHUB_RELEASES、USER_GUIDE 与说明副本顶部已更新 v0.24.1；按用户此前“暂停上传”要求，本轮仅本地提交，不推送 GitHub、不创建 Release。以下 v0.24.0 条目为历史验证记录。
+
+## v0.24.0 历史：首次安装自动准备修复与 Docker Desktop CLI 配置（仅本地未推送）
 
 ### A. 用户问题、改动与边界
 

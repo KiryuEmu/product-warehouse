@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 # Product Warehouse installed-edition runtime. Self-contained: bundled JRE + Node,
 # Docker Desktop is used only for this installation's PostgreSQL and Redis.
 param(
@@ -148,36 +148,92 @@ function Read-RecordedPid {
         Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         return 0
     }
-    try {
-        $process = Get-Process -Id $processId -ErrorAction Stop
-        if ($process.HasExited) { throw 'exited' }
-        $cim = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId = {0}" -f $processId) -ErrorAction Stop
-        if ($cim.CommandLine -and ($cim.CommandLine -match $Pattern)) { return $processId }
-        throw 'pid was reused by another process'
-    } catch {
+    $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    if (-not $process -or $process.HasExited) {
         Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         return 0
+    }
+    $expectedName = ''
+    if ($Pattern -match 'product-warehouse-backend') { $expectedName = 'java' }
+    elseif ($Pattern -match 'frontend-server') { $expectedName = 'node' }
+    try {
+        $cim = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId = {0}" -f $processId) -ErrorAction Stop
+        if ($cim.CommandLine) {
+            if ($cim.CommandLine -match $Pattern) { return $processId }
+            Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+            return 0
+        }
+    } catch { }
+    # A service started from an elevated terminal can hide its command line
+    # from this medium-integrity process. Keep the PID file when the executable
+    # name still matches; Stop-RecordedService will request elevation and
+    # verify the result instead of silently deleting the record and proceeding.
+    if ($expectedName -and $process.ProcessName -ieq $expectedName) { return $processId }
+    Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+    return 0
+}
+
+function Test-RuntimeElevated {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Invoke-ElevatedRuntimeStop {
+    try {
+        $powerShell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $arguments = @(
+            '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-File', ('"{0}"' -f $PSCommandPath), '-Stop', '-NoPause'
+        )
+        $helper = Start-Process -FilePath $powerShell -Verb RunAs -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
+        return ($helper.ExitCode -eq 0)
+    } catch {
+        Write-RuntimeLog ("Windows elevation was cancelled or unavailable while stopping services: {0}" -f $_.Exception.Message) 'WARN'
+        return $false
     }
 }
 
 function Stop-RecordedService {
     param([string]$Name, [string]$Pattern)
     $processId = Read-RecordedPid -Name $Name -Pattern $Pattern
-    if ($processId -gt 0) {
-        try {
-            & taskkill.exe /PID $processId /T /F *> $null
-            $deadline = (Get-Date).AddSeconds(8)
-            while ((Get-Date) -lt $deadline -and (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 250 }
-            Write-RuntimeLog ("Stopped {0} process {1}." -f $Name, $processId)
-        } catch { Write-RuntimeLog ("Could not stop {0}: {1}" -f $Name, $_.Exception.Message) 'WARN' }
-    }
     $pidFile = Join-Path $runDir ($Name + '.pid')
+    if ($processId -le 0) { return $true }
+    $killExit = -1
+    try {
+        $killer = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\taskkill.exe') -ArgumentList @('/PID', [string]$processId, '/T', '/F') -WindowStyle Hidden -PassThru -Wait
+        $killExit = $killer.ExitCode
+    } catch { Write-RuntimeLog ("Could not invoke taskkill for {0}: {1}" -f $Name, $_.Exception.Message) 'WARN' }
+    if ($killExit -eq 0) {
+        $deadline = (Get-Date).AddSeconds(8)
+        while ((Get-Date) -lt $deadline -and (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 250 }
+    }
+    if (Get-Process -Id $processId -ErrorAction SilentlyContinue) {
+        Write-RuntimeLog ("Could not stop {0} process {1} with current permissions (taskkill exit {2})." -f $Name, $processId, $killExit) 'WARN'
+        # A service started from an elevated terminal (or an older installer)
+        # cannot be terminated by a medium-integrity launcher. Ask Windows to
+        # elevate just this stop operation, then verify the actual result.
+        if (-not (Test-RuntimeElevated)) {
+            Write-RuntimeLog ("Requesting administrator permission to stop {0} process {1}..." -f $Name, $processId) 'WARN'
+            if (Invoke-ElevatedRuntimeStop) {
+                $deadline = (Get-Date).AddSeconds(5)
+                while ((Get-Date) -lt $deadline -and (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 250 }
+            }
+        }
+    }
+    if (Get-Process -Id $processId -ErrorAction SilentlyContinue) {
+        Write-RuntimeLog ("Failed to stop {0} process {1}. It is still running; PID file kept for retry. Close Product Warehouse or run Stop as administrator." -f $Name, $processId) 'ERROR'
+        return $false
+    }
+    Write-RuntimeLog ("Stopped {0} process {1}." -f $Name, $processId)
     Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+    return $true
 }
 
 function Stop-RuntimeProcesses {
-    Stop-RecordedService -Name 'frontend' -Pattern 'frontend-server\.mjs'
-    Stop-RecordedService -Name 'backend' -Pattern 'product-warehouse-backend-.*\.jar'
+    $frontendStopped = Stop-RecordedService -Name 'frontend' -Pattern 'frontend-server\.mjs'
+    $backendStopped = Stop-RecordedService -Name 'backend' -Pattern 'product-warehouse-backend-.*\.jar'
+    return ($frontendStopped -and $backendStopped)
 }
 
 function Invoke-HttpProbe {
@@ -373,19 +429,19 @@ function Invoke-Start {
         Write-RuntimeLog ("READY v{0}: http://127.0.0.1:{1}/ (backend {2}, frontend {3})" -f $expectedVersion, $script:frontendPort, $backendPid, $frontendPid)
         if (-not $NoBrowser) { try { Start-Process ("http://127.0.0.1:{0}/" -f $script:frontendPort) | Out-Null } catch { } }
     } catch {
-        if ($backendPid -gt 0) { Stop-RecordedService -Name 'backend' -Pattern 'product-warehouse-backend-.*\.jar' }
-        if ($frontendPid -gt 0) { Stop-RecordedService -Name 'frontend' -Pattern 'frontend-server\.mjs' }
+        if ($backendPid -gt 0) { $null = Stop-RecordedService -Name 'backend' -Pattern 'product-warehouse-backend-.*\.jar' }
+        if ($frontendPid -gt 0) { $null = Stop-RecordedService -Name 'frontend' -Pattern 'frontend-server\.mjs' }
         throw
     }
 }
 
 function Invoke-Stop {
-    Stop-RuntimeProcesses
+    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse services. See logs\launcher.log for details.' }
     Write-RuntimeLog 'Backend and frontend stopped. PostgreSQL/Redis were left running for the next start.'
 }
 
 function Invoke-UninstallCleanup {
-    Stop-RuntimeProcesses
+    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse services. Uninstall was not completed; see logs\launcher.log for details.' }
     if (Test-Path -LiteralPath $envFile) { try { Import-RuntimeEnv } catch { } }
     $docker = Resolve-DockerPath
     if ($docker -and (Test-Path -LiteralPath $composeFile) -and (Test-Path -LiteralPath $envFile)) {
@@ -430,6 +486,7 @@ try {
     }
 } catch {
     Write-RuntimeLog ($_.Exception.Message) 'ERROR'
-    $exitCode = 1
+    if ($_.Exception.Message -match '^Windows restart is required to finish first-run preparation') { $exitCode = 3010 }
+    else { $exitCode = 1 }
 }
 exit $exitCode

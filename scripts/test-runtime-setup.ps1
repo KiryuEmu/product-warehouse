@@ -88,13 +88,13 @@ Assert-Actions $plan 'Provision' @('EnsureWsl', 'InstallDockerDesktop') 'WSL-onl
 
 $desktopCommand = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
 $desktopPath = 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
-$installedState = New-TestState -DockerDesktopInstalled $true -DockerCliBelongsToDesktop $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand
+$installedState = New-TestState -DockerDesktopInstalled $true -DockerCliBelongsToDesktop $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand -RestartPending $true
 $plan = Get-SetupPlan -State $installedState
-Assert-Actions $plan 'Provision' @('StartDockerDesktop') 'installed Docker Desktop is started'
+Assert-Actions $plan 'Provision' @('StartDockerDesktop') 'installed Docker Desktop is started despite a stale OS restart flag'
 Assert-Test (-not (Test-SetupRequiresElevation $plan)) 'starting Docker Desktop needs no elevation'
 
 $plan = Get-SetupPlan -State (New-TestState -RestartPending $true -FeatureWsl $false -FeaturePlatform $false -WslReady $false) -AcceptDockerLicense
-Assert-Actions $plan 'RestartRequired' @() 'pending Windows restart defers all provisioning'
+Assert-Actions $plan 'Provision' @('EnsureWindowsFeatures', 'EnsureWsl', 'InstallDockerDesktop') 'stale OS pending restart does not block repair actions'
 $plan = Get-SetupPlan -State (New-TestState -DockerDesktopInstalled $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand) -AcceptDockerLicense
 Assert-Actions $plan 'Provision' @('InstallDockerDesktop') 'installed Desktop without its CLI is repaired'
 $plan = Get-SetupPlan -State (New-TestState -DockerDesktopInstalled $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand) -SkipDockerInstall
@@ -237,5 +237,39 @@ $ElevatedWorker = $false
 $AcceptDockerLicense = $false
 $code = Invoke-SetupMain
 Assert-Test ($code -eq 1) 'unreachable custom engine exits 1 without changing host'
+
+# WSL has several supported install/update paths. An exit 0 from the first one
+# is not proof that Windows needs a reboot; keep trying the remaining paths.
+$originalWslInfo = (Get-Command -Name 'Get-SetupWslInfo' -CommandType Function).ScriptBlock
+$originalNative = (Get-Command -Name 'Invoke-SetupNative' -CommandType Function).ScriptBlock
+$script:wslAttempts = 0
+function Get-SetupWslInfo {
+    if ($script:wslAttempts -ge 2) { return [pscustomobject]@{ Executable = 'wsl.exe'; Ready = $true; Version = '2.6.1' } }
+    return [pscustomobject]@{ Executable = 'wsl.exe'; Ready = $false; Version = '' }
+}
+function Invoke-SetupNative {
+    param([string]$FilePath, [string[]]$Arguments = @())
+    $script:wslAttempts++
+    return [pscustomobject]@{ ExitCode = 0; Output = 'The operation completed successfully.' }
+}
+$result = Initialize-SetupWsl
+Assert-Test ($result.Ready -and -not $result.RestartRequired -and $script:wslAttempts -eq 2) 'WSL exit 0 without readiness continues to the next update path'
+
+$script:wslAttempts = 0
+function Get-SetupWslInfo { return [pscustomobject]@{ Executable = 'wsl.exe'; Ready = $false; Version = '' } }
+$result = Initialize-SetupWsl
+Assert-Test (-not $result.Ready -and $result.RestartRequired -and $script:wslAttempts -eq 4) 'WSL restart is requested only after all supported attempts complete without readiness'
+
+$script:wslAttempts = 0
+function Invoke-SetupNative {
+    param([string]$FilePath, [string[]]$Arguments = @())
+    $script:wslAttempts++
+    return [pscustomobject]@{ ExitCode = 0; Output = 'The requested operation is successful. Changes will not be effective until the system is rebooted.' }
+}
+$result = Initialize-SetupWsl
+Assert-Test (-not $result.Ready -and $result.RestartRequired -and $script:wslAttempts -eq 1) 'WSL explicit restart-required output stops provisioning without retry loops'
+
+Set-Item -Path 'function:Get-SetupWslInfo' -Value $originalWslInfo
+Set-Item -Path 'function:Invoke-SetupNative' -Value $originalNative
 
 Write-Host "Runtime setup tests passed: $script:passed"
