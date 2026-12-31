@@ -1,6 +1,7 @@
-#requires -Version 5.1
-# Product Warehouse installed-edition runtime. Self-contained: bundled JRE + Node,
-# Docker Desktop is used only for this installation's PostgreSQL and Redis.
+﻿#requires -Version 5.1
+# Product Warehouse installed runtime v0.25.0.
+# Fully native Windows: bundled Java, Node and the official portable MySQL 8.4.
+# No administrator rights, Windows optional features, WSL, Docker or Redis.
 param(
     [switch]$NoBrowser,
     [switch]$Stop,
@@ -17,16 +18,20 @@ $serverDir = Join-Path $projectDir 'server'
 $runtimeDir = Join-Path $projectDir 'runtime'
 $javaExe = Join-Path $runtimeDir 'jre\bin\java.exe'
 $nodeExe = Join-Path $runtimeDir 'node\node.exe'
+$mysqlBase = Join-Path $runtimeDir 'mysql'
+$mysqldExe = Join-Path $mysqlBase 'bin\mysqld.exe'
+$mysqlExe = Join-Path $mysqlBase 'bin\mysql.exe'
+$mysqladminExe = Join-Path $mysqlBase 'bin\mysqladmin.exe'
 $envFile = Join-Path $projectDir '.env'
-$composeFile = Join-Path $serverDir 'docker-compose.runtime.yml'
 $dataDir = Join-Path $projectDir 'data'
 $runDir = Join-Path $dataDir 'run'
 $logDir = Join-Path $projectDir 'logs'
+$mysqlData = Join-Path $dataDir 'mysql'
+$mysqlTmp = Join-Path $dataDir 'tmp'
 $script:launcherLog = Join-Path $logDir 'launcher.log'
-$script:dockerPath = $null
+$script:dbPort = 33306
 $script:backendPort = 8080
 $script:frontendPort = 5173
-$script:projectName = 'product-warehouse-installed'
 $runtimeConfigScript = Join-Path $PSScriptRoot 'runtime-config.ps1'
 if (-not (Test-Path -LiteralPath $runtimeConfigScript -PathType Leaf)) { throw 'Runtime configuration helper is missing. Please reinstall.' }
 . $runtimeConfigScript
@@ -42,68 +47,87 @@ function Write-RuntimeLog {
 }
 
 function Update-SessionPath {
+    # Docker is no longer needed. Keep machine/user PATH merely so Windows tools
+    # inherited by older shells behave normally for the launched child processes.
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $env:Path = "$machinePath;$userPath"
-    $plugins = [Environment]::GetEnvironmentVariable('DOCKER_CLI_PLUGINS_EXTRA_DIRS', 'User')
-    if ($plugins) { $env:DOCKER_CLI_PLUGINS_EXTRA_DIRS = $plugins }
-}
-
-function New-RandomHex {
-    param([int]$ByteCount)
-    $bytes = New-Object byte[] $ByteCount
-    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-    return -join ($bytes | ForEach-Object { $_.ToString('x2') })
 }
 
 function Initialize-EnvFile {
-    if (Test-Path -LiteralPath $envFile) { return }
-    Write-RuntimeLog 'First start: generating private .env (random database/Redis/JWT/credential keys).'
-    $pgPassword = New-RandomHex 24
-    $redisPassword = New-RandomHex 24
-    $jwtSecret = New-RandomHex 48
-    $credentialKey = New-RandomHex 32
-    $lines = @(
-        '# Product Warehouse installed edition - generated once, preserved by upgrades.',
-        '# Keep this file private. Occupied ports are reassigned automatically and recorded here.',
-        'POSTGRES_DB=management_system',
-        'POSTGRES_USER=pw_admin',
-        ("POSTGRES_PASSWORD=$pgPassword"),
-        'POSTGRES_PORT=25432',
-        ("REDIS_PASSWORD=$redisPassword"),
-        'REDIS_PORT=26379',
-        'DB_URL=jdbc:postgresql://127.0.0.1:25432/management_system',
-        'DB_USERNAME=pw_admin',
-        ("DB_PASSWORD=$pgPassword"),
-        ("APP_JWT_SECRET=$jwtSecret"),
-        ("APP_WECHAT_CREDENTIAL_KEY=$credentialKey"),
-        'APP_CORS_ALLOWED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173',
-        'SERVER_PORT=8080',
-        'FRONTEND_PORT=5173',
-        'FRONTEND_HOST=127.0.0.1',
-        'APP_COMPOSE_PROJECT_NAME=product-warehouse-installed',
-        'SPRING_PROFILES_ACTIVE=dev',
-        'APP_SEED_DEMO=true',
-        'APP_PLATFORM_MOCK=true',
-        'APP_PUBLISH_WORKER_ENABLED=true',
-        'APP_PUBLISH_POLL_MS=2000',
-        'APP_PUBLISH_INITIAL_DELAY_MS=2000',
-        'APP_PUBLISH_MAX_ATTEMPTS=3',
-        'APP_PUBLISH_RETRY_BACKOFF_SECONDS=5',
-        'APP_PUBLISH_DAILY_LIMIT=100',
-        'APP_HOT_TIMEOUT_SECONDS=8',
-        'APP_HOT_MAX_REDIRECTS=3',
-        'APP_HOT_MAX_RESPONSE_BYTES=2097152',
-        'APP_HOT_ALLOW_PRIVATE_HOSTS=false',
-        'APP_GOODS_DOWNLOAD_ENABLED=true',
-        'APP_WECHAT_CAPTURE_ENABLED=true',
-        'APP_WECHAT_TIMEOUT_SECONDS=10',
-        'APP_WECHAT_API_BASE_URL=https://api.weixin.qq.com',
-        'APP_WECHAT_STABLE_TOKEN_URL=https://api.weixin.qq.com/cgi-bin/stable_token',
-        'APP_NETWORK_ENABLED=false'
-    )
-    [IO.File]::WriteAllLines($envFile, $lines, (New-Object System.Text.UTF8Encoding($false)))
+    if (-not (Test-Path -LiteralPath $envFile)) {
+        Write-RuntimeLog 'First start: generating a private MySQL configuration and random keys.'
+        $dbPassword = New-RuntimeSecret -ByteCount 24
+        $dbAdminPassword = New-RuntimeSecret -ByteCount 24
+        $jwtSecret = New-RuntimeSecret -ByteCount 48
+        $credentialKey = New-RuntimeSecret -ByteCount 32
+        $lines = @(
+            '# Product Warehouse installed edition - generated once, preserved by upgrades.',
+            '# Keep this file private. Occupied ports are reassigned automatically and recorded here.',
+            'DB_NAME=product_warehouse',
+            'DB_USERNAME=pw_admin',
+            ("DB_PASSWORD=$dbPassword"),
+            ("DB_ADMIN_PASSWORD=$dbAdminPassword"),
+            'DB_PORT=33306',
+            'DB_URL=jdbc:mysql://127.0.0.1:33306/product_warehouse?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false',
+            ("APP_JWT_SECRET=$jwtSecret"),
+            ("APP_WECHAT_CREDENTIAL_KEY=$credentialKey"),
+            'APP_CORS_ALLOWED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173',
+            'SERVER_PORT=8080',
+            'FRONTEND_PORT=5173',
+            'FRONTEND_HOST=127.0.0.1',
+            'SPRING_PROFILES_ACTIVE=dev',
+            'APP_SEED_DEMO=true',
+            'APP_PLATFORM_MOCK=true',
+            'APP_PUBLISH_WORKER_ENABLED=true',
+            'APP_PUBLISH_POLL_MS=2000',
+            'APP_PUBLISH_INITIAL_DELAY_MS=2000',
+            'APP_PUBLISH_MAX_ATTEMPTS=3',
+            'APP_PUBLISH_RETRY_BACKOFF_SECONDS=5',
+            'APP_PUBLISH_DAILY_LIMIT=100',
+            'APP_HOT_TIMEOUT_SECONDS=8',
+            'APP_HOT_MAX_REDIRECTS=3',
+            'APP_HOT_MAX_RESPONSE_BYTES=2097152',
+            'APP_HOT_ALLOW_PRIVATE_HOSTS=false',
+            'APP_GOODS_DOWNLOAD_ENABLED=true',
+            'APP_WECHAT_CAPTURE_ENABLED=true',
+            'APP_WECHAT_TIMEOUT_SECONDS=10',
+            'APP_WECHAT_API_BASE_URL=https://api.weixin.qq.com',
+            'APP_WECHAT_STABLE_TOKEN_URL=https://api.weixin.qq.com/cgi-bin/stable_token',
+            'APP_NETWORK_ENABLED=false'
+        )
+        [IO.File]::WriteAllLines($envFile, $lines, (New-Object System.Text.UTF8Encoding($false)))
+        return
+    }
+    $map = Get-RuntimeEnvMap -Path $envFile
+    $legacy = (-not $map.ContainsKey('DB_ADMIN_PASSWORD')) -or (-not $map.ContainsKey('DB_NAME')) -or ([string]$map['DB_URL'] -notmatch '^jdbc:mysql://')
+    if ($legacy) {
+        $backupDir = Join-Path $dataDir 'backup'
+        if (-not (Test-Path -LiteralPath $backupDir)) { New-Item -ItemType Directory -Path $backupDir -Force | Out-Null }
+        $backup = Join-Path $backupDir ('env-pre-mysql-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.bak')
+        Copy-Item -LiteralPath $envFile -Destination $backup -Force
+        Write-RuntimeLog ("Found a pre-MySQL environment; original configuration saved to {0}. A new native MySQL account is generated. Old database files are never deleted automatically." -f $backup) 'WARN'
+        $fresh = @{
+            DB_NAME = 'product_warehouse'
+            DB_USERNAME = 'pw_admin'
+            DB_PASSWORD = New-RuntimeSecret -ByteCount 24
+            DB_ADMIN_PASSWORD = New-RuntimeSecret -ByteCount 24
+            DB_PORT = '33306'
+            DB_URL = 'jdbc:mysql://127.0.0.1:33306/product_warehouse?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false'
+        }
+        foreach ($pair in @(@('APP_JWT_SECRET', 48), @('APP_WECHAT_CREDENTIAL_KEY', 32))) {
+            if (-not $map.ContainsKey($pair[0]) -or [string]::IsNullOrWhiteSpace([string]$map[$pair[0]])) { $fresh[$pair[0]] = New-RuntimeSecret -ByteCount $pair[1] }
+        }
+        foreach ($key in @('SERVER_PORT', 'FRONTEND_PORT', 'FRONTEND_HOST', 'APP_CORS_ALLOWED_ORIGINS')) {
+            if (-not $map.ContainsKey($key) -or [string]::IsNullOrWhiteSpace([string]$map[$key])) {
+                if ($key -eq 'SERVER_PORT') { $fresh[$key] = '8080' }
+                elseif ($key -eq 'FRONTEND_PORT') { $fresh[$key] = '5173' }
+                elseif ($key -eq 'FRONTEND_HOST') { $fresh[$key] = '127.0.0.1' }
+                else { $fresh[$key] = 'http://127.0.0.1:5173,http://localhost:5173' }
+            }
+        }
+        Set-RuntimeEnvValues -Path $envFile -Values $fresh
+    }
 }
 
 function Import-RuntimeEnv {
@@ -119,9 +143,9 @@ function Import-RuntimeEnv {
         }
         [Environment]::SetEnvironmentVariable($key, $value, 'Process')
     }
-    $script:backendPort = [int]($env:SERVER_PORT)
-    $script:frontendPort = [int]($env:FRONTEND_PORT)
-    if ($env:APP_COMPOSE_PROJECT_NAME) { $script:projectName = $env:APP_COMPOSE_PROJECT_NAME }
+    $script:dbPort = ConvertTo-RuntimePortValue -Value $env:DB_PORT -Default 33306
+    $script:backendPort = ConvertTo-RuntimePortValue -Value $env:SERVER_PORT -Default 8080
+    $script:frontendPort = ConvertTo-RuntimePortValue -Value $env:FRONTEND_PORT -Default 5173
     $env:APP_MEDIA_STORAGE_DIR = Join-Path $dataDir 'uploads'
     $env:APP_GOODS_STORAGE_DIR = Join-Path $dataDir 'Goods'
     $env:APP_FRONTEND_DIST = $frontendDist
@@ -139,7 +163,7 @@ function Test-PortOpen {
 }
 
 function Read-RecordedPid {
-    param([string]$Name, [string]$Pattern)
+    param([string]$Name, [string]$Pattern, [string]$ExpectedName = '')
     $pidFile = Join-Path $runDir ($Name + '.pid')
     if (-not (Test-Path -LiteralPath $pidFile)) { return 0 }
     $raw = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
@@ -153,9 +177,10 @@ function Read-RecordedPid {
         Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         return 0
     }
-    $expectedName = ''
-    if ($Pattern -match 'product-warehouse-backend') { $expectedName = 'java' }
-    elseif ($Pattern -match 'frontend-server') { $expectedName = 'node' }
+    if (-not $ExpectedName) {
+        if ($Pattern -match 'product-warehouse-backend') { $ExpectedName = 'java' }
+        elseif ($Pattern -match 'frontend-server') { $ExpectedName = 'node' }
+    }
     try {
         $cim = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId = {0}" -f $processId) -ErrorAction Stop
         if ($cim.CommandLine) {
@@ -164,39 +189,14 @@ function Read-RecordedPid {
             return 0
         }
     } catch { }
-    # A service started from an elevated terminal can hide its command line
-    # from this medium-integrity process. Keep the PID file when the executable
-    # name still matches; Stop-RecordedService will request elevation and
-    # verify the result instead of silently deleting the record and proceeding.
-    if ($expectedName -and $process.ProcessName -ieq $expectedName) { return $processId }
+    if ($ExpectedName -and $process.ProcessName -ieq $ExpectedName) { return $processId }
     Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
     return 0
 }
 
-function Test-RuntimeElevated {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
-    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
-function Invoke-ElevatedRuntimeStop {
-    try {
-        $powerShell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $arguments = @(
-            '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-File', ('"{0}"' -f $PSCommandPath), '-Stop', '-NoPause'
-        )
-        $helper = Start-Process -FilePath $powerShell -Verb RunAs -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
-        return ($helper.ExitCode -eq 0)
-    } catch {
-        Write-RuntimeLog ("Windows elevation was cancelled or unavailable while stopping services: {0}" -f $_.Exception.Message) 'WARN'
-        return $false
-    }
-}
-
 function Stop-RecordedService {
-    param([string]$Name, [string]$Pattern)
-    $processId = Read-RecordedPid -Name $Name -Pattern $Pattern
+    param([string]$Name, [string]$Pattern, [string]$ExpectedName = '')
+    $processId = Read-RecordedPid -Name $Name -Pattern $Pattern -ExpectedName $ExpectedName
     $pidFile = Join-Path $runDir ($Name + '.pid')
     if ($processId -le 0) { return $true }
     $killExit = -1
@@ -204,25 +204,10 @@ function Stop-RecordedService {
         $killer = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\taskkill.exe') -ArgumentList @('/PID', [string]$processId, '/T', '/F') -WindowStyle Hidden -PassThru -Wait
         $killExit = $killer.ExitCode
     } catch { Write-RuntimeLog ("Could not invoke taskkill for {0}: {1}" -f $Name, $_.Exception.Message) 'WARN' }
-    if ($killExit -eq 0) {
-        $deadline = (Get-Date).AddSeconds(8)
-        while ((Get-Date) -lt $deadline -and (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 250 }
-    }
+    $deadline = (Get-Date).AddSeconds(8)
+    while ((Get-Date) -lt $deadline -and (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 250 }
     if (Get-Process -Id $processId -ErrorAction SilentlyContinue) {
-        Write-RuntimeLog ("Could not stop {0} process {1} with current permissions (taskkill exit {2})." -f $Name, $processId, $killExit) 'WARN'
-        # A service started from an elevated terminal (or an older installer)
-        # cannot be terminated by a medium-integrity launcher. Ask Windows to
-        # elevate just this stop operation, then verify the actual result.
-        if (-not (Test-RuntimeElevated)) {
-            Write-RuntimeLog ("Requesting administrator permission to stop {0} process {1}..." -f $Name, $processId) 'WARN'
-            if (Invoke-ElevatedRuntimeStop) {
-                $deadline = (Get-Date).AddSeconds(5)
-                while ((Get-Date) -lt $deadline -and (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 250 }
-            }
-        }
-    }
-    if (Get-Process -Id $processId -ErrorAction SilentlyContinue) {
-        Write-RuntimeLog ("Failed to stop {0} process {1}. It is still running; PID file kept for retry. Close Product Warehouse or run Stop as administrator." -f $Name, $processId) 'ERROR'
+        Write-RuntimeLog ("Could not stop {0} process {1} (taskkill exit {2}); PID file kept for retry." -f $Name, $processId, $killExit) 'ERROR'
         return $false
     }
     Write-RuntimeLog ("Stopped {0} process {1}." -f $Name, $processId)
@@ -242,10 +227,6 @@ function Invoke-HttpProbe {
     $ErrorActionPreference = 'Stop'
     try {
         $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $TimeoutSeconds
-        # Windows PowerShell 5.1 returns a byte[] for vendor JSON media types
-        # such as application/vnd.spring-boot.actuator.v3+json. Casting that
-        # array directly to string produces space-separated byte numbers, so
-        # the JSON readiness checks can never match. Decode it as UTF-8 first.
         $text = $response.Content
         if ($text -is [byte[]]) { $text = [Text.Encoding]::UTF8.GetString($text) }
         return @{ Ok = $true; Status = [int]$response.StatusCode; Content = [string]$text }
@@ -264,95 +245,211 @@ function Test-RuntimeReady {
     return ($front.Ok -and $front.Status -eq 200 -and $front.Content -match '<title>')
 }
 
-function Resolve-DockerPath {
-    $resolved = Resolve-RuntimeDockerCli
-    if (-not $resolved) { return $null }
-    # Refresh this launcher process from the installed Desktop layout even when
-    # it inherited a PATH from before Docker Desktop was installed. This makes
-    # the docker-desktop CLI plugin and Compose discoverable by child processes.
-    try {
-        $desktop = Get-RuntimeDockerDesktopExecutable
-        $plugin = Find-RuntimeDockerDesktopPlugin -DesktopPath $desktop -DockerCli $resolved
-        Set-RuntimeDockerCliEnvironment -DockerCli $resolved -DockerDesktop $desktop -PluginDirectory $plugin | Out-Null
+function Protect-RuntimeOutput {
+    param([AllowNull()][string]$Text)
+    if ($null -eq $Text) { return '' }
+    foreach ($secret in @($env:DB_PASSWORD, $env:DB_ADMIN_PASSWORD)) {
+        if ($secret) { $Text = $Text.Replace([string]$secret, '***') }
     }
-    catch { }
-    return $resolved
+    return $Text
 }
 
-function Invoke-DockerQuiet {
-    param([string[]]$DockerArgs)
-    $old = $ErrorActionPreference
+function Invoke-MySqlCli {
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [Parameter(Mandatory = $true)][int]$Port,
+        [Parameter(Mandatory = $true)][string]$User,
+        [AllowNull()][AllowEmptyString()][string]$Password = '',
+        [string[]]$Arguments = @()
+    )
+    $oldPreference = $ErrorActionPreference
+    $oldPassword = $env:MYSQL_PWD
     $ErrorActionPreference = 'Continue'
-    try { $output = & $script:dockerPath @DockerArgs 2>&1 | Out-String; return @{ ExitCode = $LASTEXITCODE; Output = $output } }
-    finally { $ErrorActionPreference = $old }
-}
-
-function Invoke-ComposeQuiet {
-    param([string[]]$ComposeArgs)
-    $allArgs = @('compose', '-p', $script:projectName, '--env-file', '../.env', '-f', 'docker-compose.runtime.yml') + $ComposeArgs
-    # Use a relative compose filename and env-file from the server directory.
-    # This is portable on Docker Desktop for Windows and also works with a
-    # command-line Docker wrapper that translates the working directory into WSL
-    # but does not translate Windows environment variables or absolute paths.
-    Push-Location -LiteralPath $serverDir
-    try { return Invoke-DockerQuiet -DockerArgs $allArgs } finally { Pop-Location }
-}
-
-function Invoke-HostRuntimeSetup {
-    # v0.22+: the installer prepares Windows virtualization/WSL/Docker on the
-    # first install. This hook also runs on a cold launch, which resumes the
-    # preparation after a required Windows restart and starts Docker Desktop
-    # when its engine is merely stopped. Older overlays without the helper keep
-    # their existing startup path unchanged.
-    $setupScript = Join-Path $PSScriptRoot 'setup-runtime.ps1'
-    if (-not (Test-Path -LiteralPath $setupScript -PathType Leaf)) { return }
-    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $setupLog = Join-Path $logDir 'setup-runtime.log'
-    $argLine = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}" -EnsureReady -AcceptDockerLicense -Quiet -LogPath "{1}"' -f $setupScript, $setupLog
-    Write-RuntimeLog 'Checking Windows virtualization/WSL and Docker runtime (first-run preparation)...'
     try {
-        $process = Start-Process -FilePath $powershell -ArgumentList $argLine -WindowStyle Hidden -PassThru -Wait -ErrorAction Stop
-    } catch {
-        throw ("Could not start the runtime preparation script: {0}" -f $_.Exception.Message)
+        $prefix = @('--no-defaults', '--protocol=TCP', '--host=127.0.0.1', ('--port={0}' -f $Port), ('--user={0}' -f $User), '--connect-timeout=3')
+        if ($Password) { $env:MYSQL_PWD = $Password; $all = $prefix + $Arguments }
+        else { if ($null -eq $oldPassword) { Remove-Item Env:\MYSQL_PWD -ErrorAction SilentlyContinue } else { Remove-Item Env:\MYSQL_PWD -ErrorAction SilentlyContinue }; $all = $prefix + @('--skip-password') + $Arguments }
+        $text = (& $Exe @all 2>&1 | Out-String)
+        return @{ ExitCode = [int]$LASTEXITCODE; Output = (Protect-RuntimeOutput -Text $text) }
+    } finally {
+        $ErrorActionPreference = $oldPreference
+        if ($null -eq $oldPassword) { Remove-Item Env:\MYSQL_PWD -ErrorAction SilentlyContinue } else { $env:MYSQL_PWD = $oldPassword }
     }
-    if ($process.ExitCode -eq 0) {
-        Write-RuntimeLog 'Host runtime preparation reports Docker and Compose v2 ready.'
-        return
-    }
-    if ($process.ExitCode -eq 3010) {
-        throw 'Windows restart is required to finish first-run preparation (WSL/VirtualMachinePlatform). Restart Windows, then launch Product Warehouse again; preparation resumes automatically. See logs\setup-runtime.log.'
-    }
-    if ($process.ExitCode -eq 5) {
-        throw 'Administrator authorization was cancelled. Launch Product Warehouse again and approve UAC to prepare WSL 2 and Docker Desktop, or install them manually. See logs\setup-runtime.log.'
-    }
-    throw ("Host runtime preparation did not finish (exit {0}). See logs\setup-runtime.log and the Docker Desktop logs under %LOCALAPPDATA%\Docker\log." -f $process.ExitCode)
 }
 
-function Initialize-DockerInfra {
-    Invoke-HostRuntimeSetup
-    $script:dockerPath = Resolve-DockerPath
-    if (-not $script:dockerPath) { throw 'Docker CLI not found after host preparation. See logs\setup-runtime.log, then retry.' }
-    $deadline = (Get-Date).AddSeconds(45)
-    $ready = $false
+function Invoke-MySqlSelectOne {
+    param([string]$User, [string]$Password)
+    return Invoke-MySqlCli -Exe $mysqlExe -Port $script:dbPort -User $User -Password $Password -Arguments @('--batch', '--skip-column-names', '--execute=SELECT 1')
+}
+
+function Wait-MySqlStopped {
+    param([int]$ProcessId, [int]$Seconds = 20)
+    $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
-        $probe = Invoke-DockerQuiet -DockerArgs @('info', '--format', '{{.ServerVersion}}')
-        if ($probe.ExitCode -eq 0) { $ready = $true; break }
-        Start-Sleep -Seconds 2
+        if (-not (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) { return $true }
+        Start-Sleep -Milliseconds 250
     }
-    if (-not $ready) { throw 'Docker daemon is not ready. Start Docker Desktop (or your configured Docker daemon), then retry.' }
-    $result = Invoke-ComposeQuiet -ComposeArgs @('up', '-d', '--wait', 'postgres', 'redis')
-    try { Add-Content -LiteralPath (Join-Path $logDir 'infra.log') -Value $result.Output -Encoding UTF8 } catch { }
-    if ($result.ExitCode -ne 0) { throw ("Docker Compose failed to start PostgreSQL/Redis (exit {0}). See logs\runtime\infra.log or logs\infra.log." -f $result.ExitCode) }
+    return (-not (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue))
+}
+
+function Stop-MySqlService {
+    $processId = Read-RecordedPid -Name 'mysql' -Pattern 'mysqld' -ExpectedName 'mysqld'
+    $pidFile = Join-Path $runDir 'mysql.pid'
+    if ($processId -le 0) {
+        Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+        return $true
+    }
+    $adminPassword = [string]$env:DB_ADMIN_PASSWORD
+    $stopped = $false
+    if (Test-Path -LiteralPath $mysqladminExe -PathType Leaf) {
+        if ($adminPassword) { $null = Invoke-MySqlCli -Exe $mysqladminExe -Port $script:dbPort -User 'root' -Password $adminPassword -Arguments @('shutdown') }
+        if (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { $stopped = $true }
+        if (-not $stopped -and $adminPassword) {
+            # A first start interrupted before account setup can leave the
+            # freshly initialized root without a password. Only reachable locally.
+            $null = Invoke-MySqlCli -Exe $mysqladminExe -Port $script:dbPort -User 'root' -Password '' -Arguments @('shutdown')
+        }
+        if (Wait-MySqlStopped -ProcessId $processId -Seconds 20) { $stopped = $true }
+    }
+    if (-not $stopped) {
+        Write-RuntimeLog ("MySQL process {0} did not stop gracefully; stopping this installation's recorded process." -f $processId) 'WARN'
+        try { $killer = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\taskkill.exe') -ArgumentList @('/PID', [string]$processId, '/T', '/F') -WindowStyle Hidden -PassThru -Wait } catch { }
+        $stopped = Wait-MySqlStopped -ProcessId $processId -Seconds 8
+    }
+    if (-not $stopped) {
+        Write-RuntimeLog ("Could not stop MySQL process {0}; PID file kept for retry." -f $processId) 'ERROR'
+        return $false
+    }
+    Write-RuntimeLog ("Stopped MySQL process {0}." -f $processId)
+    Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+    return $true
+}
+
+function Resolve-NativeRuntimePorts {
+    $map = Get-RuntimeEnvMap -Path $envFile
+    $mysqlProcess = Read-RecordedPid -Name 'mysql' -Pattern 'mysqld' -ExpectedName 'mysqld'
+    $mysqlOwned = ($mysqlProcess -gt 0 -and (Test-PortOpen -Port ([int]$script:dbPort)))
+    $preferredDb = ConvertTo-RuntimePortValue -Value $map['DB_PORT'] -Default 33306
+    $preferredBackend = ConvertTo-RuntimePortValue -Value $map['SERVER_PORT'] -Default 8080
+    $preferredFrontend = ConvertTo-RuntimePortValue -Value $map['FRONTEND_PORT'] -Default 5173
+    if ($mysqlOwned) { $newDb = [int]$script:dbPort }
+    else { $newDb = Select-RuntimeAvailablePort -Preferred $preferredDb }
+    $newBackend = Select-RuntimeAvailablePort -Preferred $preferredBackend -Reserved @($newDb)
+    $newFrontend = Select-RuntimeAvailablePort -Preferred $preferredFrontend -Reserved @($newDb, $newBackend)
+    $dbName = if ([string]$map['DB_NAME'] -match '^[A-Za-z0-9_]+$') { [string]$map['DB_NAME'] } else { 'product_warehouse' }
+    $dbUser = if ([string]$map['DB_USERNAME'] -match '^[A-Za-z0-9_]+$') { [string]$map['DB_USERNAME'] } else { 'pw_admin' }
+    $newUrl = 'jdbc:mysql://127.0.0.1:{0}/{1}?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false' -f $newDb, $dbName
+    $oldCors = [string]$map['APP_CORS_ALLOWED_ORIGINS']
+    $newCors = Update-RuntimeCorsOrigins -Current $oldCors -FrontendPort $newFrontend
+    $updates = @{
+        DB_NAME = $dbName
+        DB_USERNAME = $dbUser
+        DB_PORT = [string]$newDb
+        DB_URL = $newUrl
+        SERVER_PORT = [string]$newBackend
+        FRONTEND_PORT = [string]$newFrontend
+        APP_CORS_ALLOWED_ORIGINS = $newCors
+        VITE_PROXY_TARGET = ('http://127.0.0.1:{0}' -f $newBackend)
+    }
+    if (-not $map.ContainsKey('FRONTEND_HOST') -or [string]::IsNullOrWhiteSpace([string]$map['FRONTEND_HOST'])) { $updates['FRONTEND_HOST'] = '127.0.0.1' }
+    $changed = @()
+    foreach ($key in @($updates.Keys)) {
+        if (-not $map.ContainsKey($key) -or [string]$map[$key] -ne [string]$updates[$key]) { $changed += $key }
+    }
+    if ($changed.Count -gt 0) { Set-RuntimeEnvValues -Path $envFile -Values $updates }
+    Import-RuntimeEnv
+    if ($newDb -ne $preferredDb -or $newBackend -ne $preferredBackend -or $newFrontend -ne $preferredFrontend) {
+        Write-RuntimeLog ("Ports reconciled: MySQL {0}->{1}, backend {2}->{3}, frontend {4}->{5}. Occupied or conflicting loopback ports are avoided automatically." -f $preferredDb, $newDb, $preferredBackend, $newBackend, $preferredFrontend, $newFrontend)
+    }
+}
+
+function Initialize-MySqlDataDirectory {
+    if (Test-Path -LiteralPath (Join-Path $mysqlData 'mysql')) { return }
+    Write-RuntimeLog ("First start: initializing private MySQL data directory at {0}..." -f $mysqlData)
+    if (Test-Path -LiteralPath $mysqlData) {
+        $remaining = @(Get-ChildItem -LiteralPath $mysqlData -Force -ErrorAction SilentlyContinue)
+        if ($remaining.Count -gt 0) { throw ("MySQL data directory exists but is not initialized: {0}. Move it aside or restore a backup; it is never overwritten automatically." -f $mysqlData) }
+    } else { New-Item -ItemType Directory -Path $mysqlData -Force | Out-Null }
+    if (-not (Test-Path -LiteralPath $mysqlTmp)) { New-Item -ItemType Directory -Path $mysqlTmp -Force | Out-Null }
+    $initLog = Join-Path $logDir 'mysql-init.log'
+    $initArgs = @('--no-defaults', '--initialize-insecure', ('--basedir="{0}"' -f $mysqlBase), ('--datadir="{0}"' -f $mysqlData), ('--tmpdir="{0}"' -f $mysqlTmp), '--innodb-buffer-pool-size=64M', ('--log-error="{0}"' -f $initLog))
+    $initializer = Start-Process -FilePath $mysqldExe -ArgumentList $initArgs -WorkingDirectory (Join-Path $mysqlBase 'bin') -WindowStyle Hidden -PassThru -Wait
+    if ($initializer.ExitCode -ne 0) {
+        $tail = ''
+        try { $tail = (Get-Content -LiteralPath $initLog -Tail 20 -ErrorAction SilentlyContinue) -join ' | ' } catch { }
+        throw ("MySQL data initialization failed (exit {0}). See logs\mysql-init.log. {1}" -f $initializer.ExitCode, $tail)
+    }
+    Write-RuntimeLog 'MySQL data directory initialized.'
+}
+
+function Start-MySqlService {
+    if (-not (Test-Path -LiteralPath $mysqldExe -PathType Leaf)) { throw ('Bundled MySQL runtime is missing: {0}. Please reinstall.' -f $mysqldExe) }
+    if (-not (Test-Path -LiteralPath $mysqlData)) { New-Item -ItemType Directory -Path $mysqlData -Force | Out-Null }
+    if (-not (Test-Path -LiteralPath $mysqlTmp)) { New-Item -ItemType Directory -Path $mysqlTmp -Force | Out-Null }
+    Initialize-MySqlDataDirectory
+    $mysqlOut = Join-Path $logDir 'mysql.out.log'
+    $mysqlErr = Join-Path $logDir 'mysql.err.log'
+    $mysqlLog = Join-Path $logDir 'mysql.log'
+    $mysqlPidFile = Join-Path $runDir 'mysql-server.pid'
+    $mysqlArgs = @(
+        '--no-defaults', ('--basedir="{0}"' -f $mysqlBase), ('--datadir="{0}"' -f $mysqlData), ('--tmpdir="{0}"' -f $mysqlTmp),
+        ('--port={0}' -f $script:dbPort), '--bind-address=127.0.0.1', '--mysqlx=OFF', '--skip-log-bin',
+        '--innodb-buffer-pool-size=64M', '--performance-schema=OFF', '--max-connections=60',
+        '--thread-cache-size=8', '--table-open-cache=200', '--character-set-server=utf8mb4', '--collation-server=utf8mb4_0900_as_cs',
+        ('--log-error="{0}"' -f $mysqlLog), ('--pid-file="{0}"' -f $mysqlPidFile)
+    )
+    Write-RuntimeLog ("Starting bundled MySQL 8.4 on 127.0.0.1:{0} (64 MiB buffer pool, no Docker/WSL)..." -f $script:dbPort)
+    $mysql = Start-Process -FilePath $mysqldExe -ArgumentList $mysqlArgs -WorkingDirectory (Join-Path $mysqlBase 'bin') -WindowStyle Hidden -RedirectStandardOutput $mysqlOut -RedirectStandardError $mysqlErr -PassThru
+    $mysqlPid = $mysql.Id
+    Set-Content -LiteralPath (Join-Path $runDir 'mysql.pid') -Value $mysqlPid -Encoding ASCII
+    $deadline = (Get-Date).AddSeconds(45)
+    $opened = $false
+    while ((Get-Date) -lt $deadline) {
+        if ($mysql.HasExited) {
+            $tail = ''
+            try { $tail = (Get-Content -LiteralPath $mysqlLog -Tail 20 -ErrorAction SilentlyContinue) -join ' | ' } catch { }
+            throw ("MySQL exited before opening its port (exit {0}). See logs\mysql.log. {1}" -f $mysql.ExitCode, $tail)
+        }
+        if (Test-PortOpen -Port $script:dbPort) { $opened = $true; break }
+        Start-Sleep -Milliseconds 400
+    }
+    if (-not $opened) { throw ("MySQL did not become reachable within 45 seconds on port {0}. See logs\mysql.log." -f $script:dbPort) }
+    return $mysqlPid
+}
+
+function Initialize-MySqlAccount {
+    $dbName = [string]$env:DB_NAME
+    $dbUser = [string]$env:DB_USERNAME
+    $dbPassword = [string]$env:DB_PASSWORD
+    $rootPassword = [string]$env:DB_ADMIN_PASSWORD
+    if ($dbName -notmatch '^[A-Za-z0-9_]+$' -or $dbUser -notmatch '^[A-Za-z0-9_]+$') { throw 'DB_NAME and DB_USERNAME must contain letters, digits, or underscores only.' }
+    if (-not $dbPassword -or -not $rootPassword) { throw 'MySQL credentials are missing from .env. Restore the environment file and retry.' }
+    $existing = Invoke-MySqlSelectOne -User $dbUser -Password $dbPassword
+    if ($existing.ExitCode -eq 0 -and $existing.Output -match '1') { return }
+    $root = Invoke-MySqlSelectOne -User 'root' -Password $rootPassword
+    if ($root.ExitCode -ne 0 -or $root.Output -notmatch '1') {
+        $first = Invoke-MySqlSelectOne -User 'root' -Password ''
+        if ($first.ExitCode -ne 0 -or $first.Output -notmatch '1') { throw ("Could not authenticate to the bundled MySQL server. Check logs\mysql.log and preserve .env. Details: {0}" -f $root.Output.Trim()) }
+        $alter = Invoke-MySqlCli -Exe $mysqlExe -Port $script:dbPort -User 'root' -Password '' -Arguments @('--execute=' + ("ALTER USER 'root'@'localhost' IDENTIFIED BY '{0}';" -f $rootPassword))
+        if ($alter.ExitCode -ne 0) { throw ("Could not protect the MySQL root account. {0}" -f $alter.Output.Trim()) }
+        $root = Invoke-MySqlSelectOne -User 'root' -Password $rootPassword
+        if ($root.ExitCode -ne 0 -or $root.Output -notmatch '1') { throw ('MySQL root account was updated but verification failed. See logs\mysql.log.') }
+    }
+    $sql = "CREATE DATABASE IF NOT EXISTS ``$dbName`` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs; CREATE USER IF NOT EXISTS '$dbUser'@'%' IDENTIFIED BY '$dbPassword'; ALTER USER '$dbUser'@'%' IDENTIFIED BY '$dbPassword'; GRANT ALL PRIVILEGES ON ``$dbName``.* TO '$dbUser'@'%'; FLUSH PRIVILEGES;"
+    $created = Invoke-MySqlCli -Exe $mysqlExe -Port $script:dbPort -User 'root' -Password $rootPassword -Arguments @('--execute=' + $sql)
+    if ($created.ExitCode -ne 0) { throw ("Could not configure the MySQL application database/account. {0}" -f $created.Output.Trim()) }
+    $verify = Invoke-MySqlSelectOne -User $dbUser -Password $dbPassword
+    if ($verify.ExitCode -ne 0 -or $verify.Output -notmatch '1') { throw 'MySQL application account verification failed after provisioning.' }
+    Write-RuntimeLog ("MySQL database '{0}' and private application account '{1}' are ready." -f $dbName, $dbUser)
 }
 
 function Invoke-Start {
-    foreach ($dir in @($dataDir, $runDir, $logDir, (Join-Path $dataDir 'uploads'), (Join-Path $dataDir 'Goods'))) {
+    foreach ($dir in @($dataDir, $runDir, $logDir, $mysqlTmp, (Join-Path $dataDir 'uploads'), (Join-Path $dataDir 'Goods'))) {
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     }
-    if (-not (Test-Path -LiteralPath $javaExe)) { throw ("Bundled Java runtime is missing: {0}" -f $javaExe) }
-    if (-not (Test-Path -LiteralPath $nodeExe)) { throw ("Bundled Node runtime is missing: {0}" -f $nodeExe) }
-    if (-not (Test-Path -LiteralPath (Join-Path $serverDir 'frontend-server.mjs'))) { throw 'Frontend gateway is missing. Please reinstall.' }
-    if (-not (Test-Path -LiteralPath $composeFile)) { throw 'Runtime docker-compose file is missing. Please reinstall.' }
+    foreach ($required in @($javaExe, $nodeExe, $mysqldExe, $mysqlExe, $mysqladminExe, (Join-Path $serverDir 'frontend-server.mjs'))) {
+        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw ("Bundled runtime file is missing: {0}. Please reinstall." -f $required) }
+    }
     Initialize-EnvFile
     Import-RuntimeEnv
     $versionFile = Join-Path $projectDir 'VERSION'
@@ -364,8 +461,8 @@ function Invoke-Start {
     $runningBackend = Read-RecordedPid -Name 'backend' -Pattern 'product-warehouse-backend-.*\.jar'
     $runningFrontend = Read-RecordedPid -Name 'frontend' -Pattern 'frontend-server\.mjs'
     if ($runningBackend -gt 0 -and $runningFrontend -gt 0) {
-        $deadline = (Get-Date).AddSeconds(8)
-        while ((Get-Date) -lt $deadline) {
+        $wait = (Get-Date).AddSeconds(8)
+        while ((Get-Date) -lt $wait) {
             if (Test-RuntimeReady -Version $expectedVersion) {
                 Write-RuntimeLog ("Already running: backend pid {0}, frontend pid {1}. http://127.0.0.1:{2}/" -f $runningBackend, $runningFrontend, $script:frontendPort)
                 if (-not $NoBrowser) { try { Start-Process ("http://127.0.0.1:{0}/" -f $script:frontendPort) | Out-Null } catch { } }
@@ -373,43 +470,29 @@ function Invoke-Start {
             }
             Start-Sleep -Milliseconds 500
         }
-        Write-RuntimeLog 'Recorded processes are unhealthy; restarting them.' 'WARN'
+        Write-RuntimeLog 'Recorded backend/frontend processes are unhealthy or a different version; restarting them.' 'WARN'
     }
-    Stop-RuntimeProcesses
-    # v0.23+: keep existing secrets and explicit configuration, but reconcile
-    # occupied/invalid ports before starting the stack. A port published by this
-    # installation's own PostgreSQL/Redis container is reusable and keeps its
-    # named volume. Backend/frontend listeners started above are already stopped.
-    $dockerCli = Resolve-DockerPath
-    $ownedPorts = @()
-    if ($dockerCli) {
-        $ownedPorts = @(Get-RuntimeOwnedPublishedPorts -DockerPath $dockerCli -ProjectName $script:projectName -Services @('postgres', 'redis'))
+    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop the previous backend/frontend processes. See logs\launcher.log.' }
+    $ownedDbProcess = Read-RecordedPid -Name 'mysql' -Pattern 'mysqld' -ExpectedName 'mysqld'
+    if ($ownedDbProcess -gt 0 -and -not (Test-PortOpen -Port $script:dbPort)) {
+        Start-Sleep -Seconds 2
+        if (-not (Test-PortOpen -Port $script:dbPort)) { $null = Stop-MySqlService }
     }
-    $config = Update-RuntimeEnvironment -Path $envFile -Owned $ownedPorts -SyncDatabaseUrl -SyncCors -PortKeys @{
-        postgres = 'POSTGRES_PORT'; redis = 'REDIS_PORT'; backend = 'SERVER_PORT'; frontend = 'FRONTEND_PORT'
-    } -Defaults @{ postgres = 25432; redis = 26379; backend = 8080; frontend = 5173 }
-    if ($config.Changed) {
-        Import-RuntimeEnv
-        Write-RuntimeLog ("Runtime configuration updated: PostgreSQL {0}->{1}, Redis {2}->{3}, backend {4}->{5}, frontend {6}->{7}. Existing secrets and data volumes are preserved." -f $config.PreviousPorts.postgres, $config.Ports.postgres, $config.PreviousPorts.redis, $config.Ports.redis, $config.PreviousPorts.backend, $config.Ports.backend, $config.PreviousPorts.frontend, $config.Ports.frontend)
-    }
-    # Recheck after selection so a race or an unavailable port never silently
-    # hands the wrong listener to Spring Boot, Node, or Docker.
-    if (Test-PortOpen $script:backendPort) { throw ("Backend port {0} became unavailable while selecting runtime ports. Retry startup." -f $script:backendPort) }
-    if (Test-PortOpen $script:frontendPort) { throw ("Frontend port {0} became unavailable while selecting runtime ports. Retry startup." -f $script:frontendPort) }
-    $script:dockerPath = Resolve-DockerPath
-    Write-RuntimeLog ("Starting private PostgreSQL/Redis stack '{0}'..." -f $script:projectName)
-    Initialize-DockerInfra
+    Resolve-NativeRuntimePorts
+    if (Test-PortOpen -Port $script:backendPort) { throw ("Backend port {0} became unavailable while selecting runtime ports. Retry startup." -f $script:backendPort) }
+    if (Test-PortOpen -Port $script:frontendPort) { throw ("Frontend port {0} became unavailable while selecting runtime ports. Retry startup." -f $script:frontendPort) }
     $backendPid = 0
     $frontendPid = 0
+    $mysqlPid = 0
     try {
+        $mysqlPid = Start-MySqlService
+        Initialize-MySqlAccount
         $backendOut = Join-Path $logDir 'backend.out.log'
         $backendErr = Join-Path $logDir 'backend.err.log'
         $frontendOut = Join-Path $logDir 'frontend.out.log'
         $frontendErr = Join-Path $logDir 'frontend.err.log'
-        Write-RuntimeLog ("Starting backend {0} with bundled JRE..." -f $jar.Name)
-        # Bound the heap so a freshly installed desktop server does not reserve
-        # most of the machine's commit budget; leave memory for Docker and the UI.
-        $backendArgs = @('-Xms128m', '-Xmx768m', '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-jar', $jar.Name)
+        Write-RuntimeLog ("Starting backend {0} with bundled JRE (bounded memory)..." -f $jar.Name)
+        $backendArgs = @('-Xms64m', '-Xmx512m', '-XX:MaxMetaspaceSize=192m', '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-jar', $jar.Name)
         $backend = Start-Process -FilePath $javaExe -ArgumentList $backendArgs -WorkingDirectory $appDir -WindowStyle Hidden -RedirectStandardOutput $backendOut -RedirectStandardError $backendErr -PassThru
         $backendPid = $backend.Id
         Set-Content -LiteralPath (Join-Path $runDir 'backend.pid') -Value $backendPid -Encoding ASCII
@@ -425,40 +508,34 @@ function Invoke-Start {
             if (Test-RuntimeReady -Version $expectedVersion) { $ready = $true; break }
             Start-Sleep -Milliseconds 750
         }
-        if (-not $ready) { throw 'Services did not become ready within 120 seconds. See logs\backend.out.log and logs\launcher.log.' }
-        Write-RuntimeLog ("READY v{0}: http://127.0.0.1:{1}/ (backend {2}, frontend {3})" -f $expectedVersion, $script:frontendPort, $backendPid, $frontendPid)
+        if (-not $ready) { throw 'Services did not become ready within 120 seconds. See logs\backend.out.log and logs\backend.err.log.' }
+        Write-RuntimeLog ("READY v{0}: http://127.0.0.1:{1}/ (backend {2}, frontend {3}, mysql {4})" -f $expectedVersion, $script:frontendPort, $backendPid, $frontendPid, $mysqlPid)
+        Write-RuntimeLog ("Native MySQL {0}; no Docker, WSL, Redis or administrator setup is used." -f $script:dbPort)
         if (-not $NoBrowser) { try { Start-Process ("http://127.0.0.1:{0}/" -f $script:frontendPort) | Out-Null } catch { } }
     } catch {
         if ($backendPid -gt 0) { $null = Stop-RecordedService -Name 'backend' -Pattern 'product-warehouse-backend-.*\.jar' }
         if ($frontendPid -gt 0) { $null = Stop-RecordedService -Name 'frontend' -Pattern 'frontend-server\.mjs' }
+        if ($mysqlPid -gt 0) { $null = Stop-MySqlService }
         throw
     }
 }
 
 function Invoke-Stop {
-    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse services. See logs\launcher.log for details.' }
-    Write-RuntimeLog 'Backend and frontend stopped. PostgreSQL/Redis were left running for the next start.'
+    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse backend/frontend services. See logs\launcher.log.' }
+    if (Test-Path -LiteralPath $envFile -PathType Leaf) { Import-RuntimeEnv }
+    if (-not (Stop-MySqlService)) { throw 'Could not stop the native MySQL process. See logs\launcher.log.' }
+    Write-RuntimeLog 'Backend, frontend and native MySQL stopped. Database files were preserved.'
 }
 
 function Invoke-UninstallCleanup {
-    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse services. Uninstall was not completed; see logs\launcher.log for details.' }
-    if (Test-Path -LiteralPath $envFile) { try { Import-RuntimeEnv } catch { } }
-    $docker = Resolve-DockerPath
-    if ($docker -and (Test-Path -LiteralPath $composeFile) -and (Test-Path -LiteralPath $envFile)) {
-        $script:dockerPath = $docker
-        $probe = Invoke-DockerQuiet -DockerArgs @('info', '--format', '{{.ServerVersion}}')
-        if ($probe.ExitCode -eq 0) {
-            $downArgs = @('down', '--remove-orphans')
-            if ($PurgeData) { $downArgs += '-v' }
-            $down = Invoke-ComposeQuiet -ComposeArgs $downArgs
-            if ($down.ExitCode -ne 0) { Write-RuntimeLog ("Docker cleanup returned exit {0}; optional volumes may remain." -f $down.ExitCode) 'WARN' }
-        } else { Write-RuntimeLog 'Docker is not running during uninstall; skipped container cleanup.' 'WARN' }
-    }
+    if (Test-Path -LiteralPath $envFile -PathType Leaf) { Import-RuntimeEnv }
+    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse backend/frontend services. Uninstall was not completed.' }
+    if (-not (Stop-MySqlService)) { throw 'Could not stop native MySQL. Uninstall was not completed.' }
     if ($PurgeData) {
         foreach ($target in @($dataDir, $logDir, $envFile)) {
             if (Test-Path -LiteralPath $target) {
                 $resolved = [IO.Path]::GetFullPath($target)
-                if (-not $resolved.StartsWith($projectDir + [IO.Path]::DirectorySeparatorChar)) { throw 'Refusing to remove path outside installation directory.' }
+                if (-not $resolved.StartsWith($projectDir + [IO.Path]::DirectorySeparatorChar)) { throw 'Refusing to remove a path outside the installation directory.' }
                 Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
@@ -479,14 +556,15 @@ try {
         Import-RuntimeEnv
         $expectedVersion = ''
         if (Test-Path -LiteralPath (Join-Path $projectDir 'VERSION')) { $expectedVersion = (Get-Content -LiteralPath (Join-Path $projectDir 'VERSION') | Select-Object -First 1).Trim() }
-        if (Test-RuntimeReady -Version $expectedVersion) { Write-RuntimeLog ("RUNNING v{0} at http://127.0.0.1:{1}/" -f $expectedVersion, $script:frontendPort) }
-        else { Write-RuntimeLog 'NOT RUNNING'; $exitCode = 1 }
+        $mysqlPid = Read-RecordedPid -Name 'mysql' -Pattern 'mysqld' -ExpectedName 'mysqld'
+        if ((Test-PortOpen -Port $script:dbPort) -and $mysqlPid -gt 0 -and (Test-RuntimeReady -Version $expectedVersion)) {
+            Write-RuntimeLog ("RUNNING v{0} at http://127.0.0.1:{1}/ (native MySQL pid {2})" -f $expectedVersion, $script:frontendPort, $mysqlPid)
+        } else { Write-RuntimeLog 'NOT RUNNING'; $exitCode = 1 }
     } else {
         Invoke-Start
     }
 } catch {
     Write-RuntimeLog ($_.Exception.Message) 'ERROR'
-    if ($_.Exception.Message -match '^Windows restart is required to finish first-run preparation') { $exitCode = 3010 }
-    else { $exitCode = 1 }
+    $exitCode = 1
 }
 exit $exitCode

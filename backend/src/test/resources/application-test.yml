@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: ${TEST_DB_URL:jdbc:postgresql://127.0.0.1:15432/management_system_test}
+    url: ${TEST_DB_URL:jdbc:mysql://127.0.0.1:33306/product_warehouse_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false}
     username: ${TEST_DB_USERNAME:pw_admin}
     password: ${TEST_DB_PASSWORD:pw_dev_password}
 

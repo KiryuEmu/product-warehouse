@@ -72,7 +72,7 @@ class ProductLocalCopyIntegrationTest {
         Map<String, Object> wechatInfo = new LinkedHashMap<>();
         wechatInfo.put("title", "微信可见标题");
         wechatInfo.put("_uploadCache", "只属于原商品");
-        jdbcTemplate.update("update product set wechat_info = ?::jsonb where id = ?",
+        jdbcTemplate.update("update product set wechat_info = CAST(? AS JSON) where id = ?",
                 objectMapper.writeValueAsString(wechatInfo), sourceId);
 
         JsonNode distributed = data(mockMvc.perform(post("/api/distributions")
@@ -128,7 +128,7 @@ class ProductLocalCopyIntegrationTest {
             }
         }
         String storedCopyWechat = jdbcTemplate.queryForObject(
-                "select wechat_info::text from product where id = ?", String.class, copyId);
+                "select CAST(wechat_info AS CHAR) from product where id = ?", String.class, copyId);
         assertThat(storedCopyWechat).contains("微信可见标题").doesNotContain("_uploadCache");
 
         // Operational state is deliberately not cloned to the local draft.
