@@ -42,8 +42,25 @@ final class AgentStore {
             "image/svg+xml", "video/mp4", "video/webm");
     static final long ASSERTION_TTL_MS = 120_000;
 
+    /**
+     * Agent configuration. Discovery is opt-in and off by default; {@code discoveryTargets} optionally
+     * overrides the broadcast/loopback target list with explicit {@code host:port} entries (useful for
+     * directed broadcast, multi-NIC setups and tests).
+     */
     record AgentConfig(Path dataDir, String advertiseUrl, int peerPort, int controlPort, String token,
-                       long maxTransferBytes) {}
+                       long maxTransferBytes, boolean discoveryEnabled, int discoveryPort,
+                       List<String> discoveryTargets) {
+        AgentConfig(Path dataDir, String advertiseUrl, int peerPort, int controlPort, String token,
+                    long maxTransferBytes) {
+            this(dataDir, advertiseUrl, peerPort, controlPort, token, maxTransferBytes, false, 18445, List.of());
+        }
+
+        AgentConfig(Path dataDir, String advertiseUrl, int peerPort, int controlPort, String token,
+                    long maxTransferBytes, boolean discoveryEnabled, int discoveryPort) {
+            this(dataDir, advertiseUrl, peerPort, controlPort, token, maxTransferBytes, discoveryEnabled,
+                    discoveryPort, List.of());
+        }
+    }
     record PeerTlsMaterial(X509Certificate nodeCert, X509Certificate rootCert, PrivateKey nodeKey) {}
 
     private final AgentConfig config;
@@ -190,6 +207,25 @@ final class AgentStore {
     }
 
     synchronized Status joinNetwork(JoinRequest request) {
+        return joinNetwork(request, null);
+    }
+
+    /**
+     * Joins the network described by the invite. When the invite does not embed a root URL the address
+     * discovered on the LAN is used as a hint; trust still comes only from the invite's pinned root
+     * certificate and one-time secret, never from the discovery beacon itself.
+     */
+    synchronized Status joinNetworkDiscovered(String inviteCode, String nodeName, String discoveredRootUrl,
+                                              String expectedNetworkFingerprint) {
+        InvitePayload invite = decodeInvite(inviteCode);
+        if (expectedNetworkFingerprint != null && !expectedNetworkFingerprint.isBlank()
+                && !Crypto.sha256Text(invite.rootCertPem()).equals(expectedNetworkFingerprint)) {
+            throw AgentException.badRequest("邀请码与发现的设备不属于同一网络");
+        }
+        return joinNetwork(new JoinRequest(inviteCode, nodeName), discoveredRootUrl);
+    }
+
+    private synchronized Status joinNetwork(JoinRequest request, String discoveredRootUrl) {
         if (state.initialized) throw AgentException.conflict("本节点已经初始化，不能重复加入网络");
         String nodeName = cleanText(request.nodeName(), "节点名称", 2, 80);
         InvitePayload invite = decodeInvite(request.inviteCode());
@@ -198,7 +234,14 @@ final class AgentStore {
             throw AgentException.badRequest("邀请码中的根证书无效");
         }
         try { offeredRoot.verify(offeredRoot.getPublicKey()); } catch (Exception ex) { throw AgentException.badRequest("邀请码中的根证书无效"); }
-        URI rootUri = httpsUri(invite.rootUrl(), "邀请码中的根地址");
+        String rootUrl;
+        if (invite.rootUrl() != null && !invite.rootUrl().isBlank()) {
+            rootUrl = normalizeUrl(invite.rootUrl());
+        } else if (discoveredRootUrl != null && !discoveredRootUrl.isBlank()) {
+            rootUrl = normalizeUrl(discoveredRootUrl);
+        } else {
+            throw AgentException.badRequest("邀请码缺少根地址，且未通过局域网发现到对应设备");
+        }
         if (config.advertiseUrl() == null || config.advertiseUrl().isBlank()) {
             throw AgentException.badRequest("本机缺少 advertise URL，无法入网");
         }
@@ -211,7 +254,6 @@ final class AgentStore {
             vault.publicKeys.put("node", Crypto.encodePublic(nodeKey.getPublic()));
             saveVault();
         }
-        String rootUrl = normalizeUrl(invite.rootUrl());
         EnrollRequest enroll = new EnrollRequest(invite.inviteId(), invite.secret(), nodeName, config.advertiseUrl(),
                 Crypto.encodePublic(nodeKey.getPublic()));
         EnrollResponse response = PeerClient.enroll(rootUrl + "/peer/v1/enroll", invite.rootCertPem(), enroll, EnrollResponse.class);
@@ -283,7 +325,7 @@ final class AgentStore {
             if (!raw.startsWith("PW1.")) throw new IllegalArgumentException();
             byte[] bytes = Base64.getUrlDecoder().decode(raw.substring(4));
             InvitePayload payload = Crypto.JSON.readValue(bytes, InvitePayload.class);
-            if (payload.inviteId() == null || payload.secret() == null || payload.rootUrl() == null || payload.rootCertPem() == null) {
+            if (payload.inviteId() == null || payload.secret() == null || payload.rootCertPem() == null) {
                 throw new IllegalArgumentException();
             }
             return payload;
@@ -806,6 +848,114 @@ final class AgentStore {
         Path dir = quarantineDir.resolve(transferId).normalize();
         if (!quarantineDir.equals(dir.getParent())) throw AgentException.badRequest("transferId 无效");
         deleteRecursively(dir);
+    }
+
+    // ------------------------------------------------------------------ LAN discovery support
+
+    synchronized String localNetworkFingerprint() {
+        if (!state.initialized || state.rootCertPem == null) return null;
+        return Crypto.sha256Text(state.rootCertPem);
+    }
+
+    synchronized String localNodeId() { return state.initialized ? state.nodeId : null; }
+
+    synchronized IdentityResponse identity() {
+        ensureInitialized();
+        return new IdentityResponse(Models.PROTOCOL_VERSION, state.networkId, Crypto.sha256Text(state.rootCertPem),
+                state.nodeId, state.nodeCode, state.nodeName, state.role, state.advertiseUrl, state.certificateFingerprint);
+    }
+
+    /**
+     * Builds a signed announcement with public routing metadata only: node/network display names, codes,
+     * advertise URLs, the public node certificate and protocol version. No account, credential, invite or
+     * media data is ever placed in a beacon.
+     */
+    synchronized ObjectNode discoveryBeacon(String type, String nonce) {
+        ensureInitialized();
+        ObjectNode beacon = Crypto.JSON.createObjectNode();
+        beacon.put("v", Models.PROTOCOL_VERSION);
+        beacon.put("type", type);
+        beacon.put("networkId", state.networkId);
+        beacon.put("networkName", state.networkName);
+        beacon.put("networkFingerprint", Crypto.sha256Text(state.rootCertPem));
+        beacon.put("rootUrl", state.rootUrl);
+        beacon.put("nodeId", state.nodeId);
+        beacon.put("nodeCode", state.nodeCode);
+        beacon.put("nodeName", state.nodeName);
+        beacon.put("role", state.role);
+        beacon.put("advertiseUrl", state.advertiseUrl);
+        beacon.put("certificateFingerprint", state.certificateFingerprint);
+        beacon.put("nodeCertPem", state.nodeCertPem);
+        beacon.put("protocolVersion", Models.PROTOCOL_VERSION);
+        beacon.put("nonce", nonce);
+        beacon.put("ts", System.currentTimeMillis());
+        beacon.put("signature", Crypto.sign(beacon.deepCopy(), privateKey("node")));
+        return beacon;
+    }
+
+    synchronized boolean isTrustedNode(String nodeId, String certificateFingerprint) {
+        if (!state.initialized || nodeId == null) return false;
+        return state.nodes.stream().anyMatch(n -> n.nodeId().equals(nodeId)
+                && !state.revokedNodeIds.contains(n.nodeId())
+                && (certificateFingerprint == null || n.certificateFingerprint().equals(certificateFingerprint)));
+    }
+
+    /** Records (idempotently) that a discovered peer is already a trusted member of our network. */
+    synchronized void ensureAssociation(DiscoveryPeer peer) {
+        if (!state.initialized || peer == null) return;
+        if (state.associations.stream().anyMatch(a -> a.nodeId().equals(peer.nodeId()))) return;
+        NodeInfo node = state.nodes.stream().filter(n -> n.nodeId().equals(peer.nodeId())).findFirst().orElse(null);
+        if (node == null || state.revokedNodeIds.contains(node.nodeId())) return;
+        if (!node.certificateFingerprint().equals(peer.certificateFingerprint())) return;
+        state.associations.add(new AssociationRecord(node.nodeId(), node.nodeCode(), node.nodeName(),
+                node.advertiseUrl(), node.certificateFingerprint(), Crypto.sha256Text(state.rootCertPem),
+                System.currentTimeMillis()));
+        saveState();
+    }
+
+    synchronized List<AssociationRecord> associations() {
+        ensureInitialized();
+        return List.copyOf(state.associations);
+    }
+
+    /**
+     * Links a discovered peer. The UDP beacon is only a hint: the claimed node is confirmed over mTLS
+     * against our trusted root and must be an existing, non-revoked member of our own network.
+     */
+    synchronized AssociationRecord associateDiscovered(String nodeId, String advertiseUrl, String certificateFingerprint) {
+        ensureInitialized();
+        NodeInfo node = state.nodes.stream().filter(n -> n.nodeId().equals(nodeId)).findFirst()
+                .orElseThrow(() -> AgentException.notFound("该设备不在当前可信网络中，请先使用邀请码加入其网络"));
+        if (state.revokedNodeIds.contains(node.nodeId())) throw AgentException.forbidden("设备已被根节点撤销");
+        if (certificateFingerprint == null || !node.certificateFingerprint().equals(certificateFingerprint)) {
+            throw AgentException.badRequest("发现的设备证书指纹与可信目录不一致");
+        }
+        String url = normalizeUrl(advertiseUrl);
+        IdentityResponse remote;
+        try {
+            remote = PeerClient.getMtl(url + "/peer/v1/identity", nodeCert(), rootCert(), privateKey("node"),
+                    IdentityResponse.class, false);
+        } catch (AgentException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw AgentException.upstream("无法验证发现的设备: " + shortMessage(ex));
+        }
+        String localFingerprint = Crypto.sha256Text(state.rootCertPem);
+        if (remote == null || !state.networkId.equals(remote.networkId())
+                || !localFingerprint.equals(remote.networkFingerprint())) {
+            throw AgentException.forbidden("发现设备的网络身份与本机不一致");
+        }
+        if (!node.nodeId().equals(remote.nodeId()) || !node.certificateFingerprint().equals(remote.certificateFingerprint())) {
+            throw AgentException.forbidden("发现设备的节点身份与可信目录不一致");
+        }
+        long now = System.currentTimeMillis();
+        AssociationRecord record = new AssociationRecord(node.nodeId(), node.nodeCode(), node.nodeName(),
+                normalizeUrl(node.advertiseUrl()), node.certificateFingerprint(), localFingerprint, now);
+        state.associations.removeIf(a -> a.nodeId().equals(node.nodeId()));
+        state.associations.add(record);
+        saveState();
+        audit("node_associated", "node=" + node.nodeCode() + " nodeId=" + node.nodeId());
+        return record;
     }
 
     // ------------------------------------------------------------------ helpers

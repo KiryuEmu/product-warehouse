@@ -64,6 +64,30 @@ public class AgentControlClient {
         return post("/control/network/join", request);
     }
 
+    public JsonNode discovery() {
+        return get("/control/discovery");
+    }
+
+    public JsonNode setDiscoveryEnabled(boolean enabled) {
+        return post("/control/discovery/config", Map.of("enabled", enabled));
+    }
+
+    public JsonNode scanDiscovery() {
+        return post("/control/discovery/scan", Map.of());
+    }
+
+    public JsonNode joinDiscovered(Map<String, Object> request) {
+        return post("/control/discovery/join", request);
+    }
+
+    public JsonNode associateDiscovered(String nodeId) {
+        return post("/control/discovery/associate", Map.of("nodeId", nodeId));
+    }
+
+    public JsonNode associations() {
+        return get("/control/associations");
+    }
+
     public JsonNode createInvite(int ttlSeconds) {
         return post("/control/network/invites", Map.of("ttlSeconds", ttlSeconds));
     }

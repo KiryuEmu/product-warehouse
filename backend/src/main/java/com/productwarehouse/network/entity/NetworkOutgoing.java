@@ -41,6 +41,10 @@ public class NetworkOutgoing {
     @Column(name = "actor_handle", length = 128)
     private String actorHandle;
 
+    /** PRODUCT, SHOP or MEMBER. Legacy rows default to PRODUCT. */
+    @Column(name = "package_kind", nullable = false, length = 16)
+    private String packageKind = "PRODUCT";
+
     @Column(name = "product_count", nullable = false)
     private Integer productCount = 0;
 
