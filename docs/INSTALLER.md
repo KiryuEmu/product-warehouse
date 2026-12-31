@@ -1,17 +1,19 @@
-# Windows 安装包（v0.22.0）
+# Windows 安装包（v0.23.0）
 
-> **v0.22.0 首次安装运行环境准备（2026-12-31，当前）**：安装程序在安装文件后自动执行随包 `scripts\setup-runtime.ps1 -EnsureReady -AcceptDockerLicense`，准备虚拟机相关 Windows 功能、WSL 2 与 Docker Desktop；已有健康 Docker+Compose 直接复用，不覆盖已有自定义 daemon。NSIS 通过 `HostRuntimeReady`、`HostRuntimePendingRestart`、`HostRuntimePreparedVersion` 传递状态，图形启动器每次前置检查并可在重启后续接；`/SKIPRUNTIME` 仅测试逃生。新包 `dist\installer\ProductWarehouse-Setup-0.22.0.exe` **118,816,978B / SHA-256 dd461d5399c476ff3ee090ce0f2ba905091d0386e594ef37ca62e6425300720b**；本机用原包短路径副本 `/S` 覆盖 exit0，已有健康宿主准备脚本真实返回0、桌面快捷方式启动后 `READY v0.22.0`、健康UP、info 0.22.0，`.env`/数据库卷保留（见 [VERIFICATION.md](VERIFICATION.md) 顶部）。**新机上的真实 UAC、DISM、WSL 更新、Docker Desktop 下载安装与重启续接未实机验收，仅 mock/编排23项通过；不是所有全新机均已实测。** 下文 §1–§6 为 v0.21.1 当时构建、安装与旧版验收记录，路径/哈希/产物版本以本节和 VERIFICATION 顶部为准。
+> **v0.22.0 首次安装运行环境准备（2026-12-31，历史；其流程继续随 v0.23.0 发包）**：安装程序在安装文件后自动执行随包 `scripts\setup-runtime.ps1 -EnsureReady -AcceptDockerLicense`，准备虚拟机相关 Windows 功能、WSL 2 与 Docker Desktop；已有健康 Docker+Compose 直接复用，不覆盖已有自定义 daemon。NSIS 通过 `HostRuntimeReady`、`HostRuntimePendingRestart`、`HostRuntimePreparedVersion` 传递状态，图形启动器每次前置检查并可在重启后续接；`/SKIPRUNTIME` 仅测试逃生。新包 `dist\installer\ProductWarehouse-Setup-0.22.0.exe` **118,816,978B / SHA-256 dd461d5399c476ff3ee090ce0f2ba905091d0386e594ef37ca62e6425300720b**；本机用原包短路径副本 `/S` 覆盖 exit0，已有健康宿主准备脚本真实返回0、桌面快捷方式启动后 `READY v0.22.0`、健康UP、info 0.22.0，`.env`/数据库卷保留（见 [VERIFICATION.md](VERIFICATION.md) 顶部）。**新机上的真实 UAC、DISM、WSL 更新、Docker Desktop 下载安装与重启续接未实机验收，仅 mock/编排23项通过；不是所有全新机均已实测。** 下文 §1–§6 为 v0.21.1 当时构建、安装与旧版验收记录，路径/哈希/产物版本以本节和 VERIFICATION 顶部为准。
+> **v0.23.0 数据库自动配置与端口自动选择（2026-12-31，当前）**：源码版与安装版启动器共用 `scripts\runtime-config.ps1`；首次缺失 `.env` 时随机生成 PostgreSQL/DB、Redis、JWT、微信凭据密钥，已有配置和密钥不轮换。启动时自动检测端口占用/无效/角色重复/自有容器端口；本项目 PG/Redis 容器可复用，不重建数据卷；同步本机 `DB_URL`、`APP_CORS_ALLOWED_ORIGINS`、`VITE_PROXY_TARGET`，日志写明实际端口。v0.22.0 的首次安装环境准备（虚拟化/WSL2/Docker Desktop 或复用健康引擎，重启续接）继续保留，`/SKIPRUNTIME` 仍仅测试逃生。新包 `dist\installer\ProductWarehouse-Setup-0.23.0.exe` **118,808,419 B / SHA-256 270c1d54cb6ae37fc5e19d140475c48e4a85fd46a2a09c1d06683c18ac365c70**；本机原包副本标准 NSIS `/S /D=E:\ProductWarehouse` 覆盖 v0.22.0 exit0；源码与安装版均真实验证占用自动改端口，安装版最终恢复默认 `READY v0.23.0`、health/info/前端200，数据库容器及 `.env` 保留。详见 [VERIFICATION.md](VERIFICATION.md) 顶部；下方 §1–§6 的旧哈希/端口/验收细节为历史基线，当前交付以本节和顶部表格为准。新机上的真实 UAC、DISM、WSL 更新、Docker Desktop 下载安装与重启续接仍未实机验收。
 
-本文说明产品仓库管理系统的 Windows 安装版如何构建、安装、升级、排障与卸载。当前交付包为 **v0.21.1**（2026-12-30 桌面启动热修：修复无控制台启动器设置 `Console.Title` 的异常；业务基线为 v0.21.0 单管理员 admin/123456、去快捷登录、用户修改/删除与列表/复制本地能力）。本机原安装目录已由**官方安装包的标准 NSIS `/S` 静默覆盖**（短本地路径副本，exit 0）升级，并从桌面快捷方式实际启动自带 JRE/Node、健康 UP、Chrome 可见 v0.21.1；`.env`、数据库卷与日志保留。之前交互向导写入失败的排障见 §5.4；交互向导重测、卸载/重装与安装版内全部业务交互验收仍未完成，§6 的整轮交互记录仍属于 **v0.17.0**。口径以 [README](../README.md)、[USER_GUIDE](USER_GUIDE.md) 和 [VERIFICATION](VERIFICATION.md) 为准。
+
+本文说明产品仓库管理系统的 Windows 安装版如何构建、安装、升级、排障与卸载。当前交付包为 **v0.23.0**（数据库自动配置与端口自动选择，2026-12-31；保留 v0.22.0 首次安装运行环境准备与 v0.21.1 无控制台启动器修复；业务基线 v0.21.0 单管理员 admin/123456、去快捷登录、用户修改/删除、列表与复制本地能力）。本机 `E:\ProductWarehouse` 已从 v0.22.0 由官方 v0.23.0 安装包标准 NSIS 静默覆盖，退出码0；实际验证桌面程序自带 JRE/Node、端口占用自动回退、恢复默认后健康UP与 info 0.23.0，`.env`/数据库卷/日志保留。交互向导重测、卸载/重装及安装版内整轮业务交互验收未重做，§6 整轮交互记录仍属于 **v0.17.0**。口径以 [README](../README.md)、[USER_GUIDE](USER_GUIDE.md)、[PRODUCT_SUMMARY](PRODUCT_SUMMARY.md) 和 [VERIFICATION](VERIFICATION.md) 顶部为准。
 
 ## 1. 交付物
 
 | 项目 | 值 |
 | --- | --- |
-| 安装包 | `dist/installer/ProductWarehouse-Setup-0.21.1.exe` |
-| 大小 | **118,802,578 字节（约 113.3 MiB）** |
-| SHA-256 | `185b370693da272acde79ebaf143138b7d18956622c3e10d389c41a94cb621bb` |
-| 清单/校验文件 | `dist/installer/ProductWarehouse-Setup-manifest.json`（version 0.21.1）、`dist/installer/ProductWarehouse-Setup-0.21.1.exe.sha256` |
+| 安装包 | `dist/installer/ProductWarehouse-Setup-0.23.0.exe` |
+| 大小 | **118,808,419 字节（约 113.3 MiB）** |
+| SHA-256 | `270c1d54cb6ae37fc5e19d140475c48e4a85fd46a2a09c1d06683c18ac365c70` |
+| 清单/校验文件 | `dist/installer/ProductWarehouse-Setup-manifest.json`（version 0.23.0）、`dist/installer/ProductWarehouse-Setup-0.23.0.exe.sha256` |
 | 平台 | Windows 10/11 x64，当前用户安装，不要求管理员权限 |
 | 内置运行时 | 后端 jar、Web 前端 dist、jlink Java 21 JRE、Node.js 运行时、启动/卸载脚本、微信快手小程序窗口 UIA 助手（`app\tools\wechat-kuaishou-reader\`） |
 | 旁置交付（同目录，不打进 NSIS） | `产品仓库管理系统使用说明.md`（= docs/USER_GUIDE.md）、`mdview-setup-2.0.45.exe`（官网社区版安装包，2,031,400 B，实际 SHA-256 bc785a…53433，官网公示哈希不一致；见 `mdview-installer-source.json`）、对应 `.sha256`；mdview 未签名且未被本任务运行/安装 |

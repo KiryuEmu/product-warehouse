@@ -1,6 +1,40 @@
-# 产品仓库管理系统 — 验证报告（v0.22.0，2026-12-31）
+# 产品仓库管理系统 — 验证报告（v0.23.0，2026-12-31）
 
-## v0.22.0 当前：首次安装运行环境自动准备
+## v0.23.0 当前：数据库自动配置与端口自动选择
+
+### A. 变更与边界
+
+- 目标：首次启动自动生成数据库/Redis/签名密钥；遇到端口占用、无效配置或角色冲突时自动选择可用端口，并同步本机数据库连接、跨域来源和前端代理；复用本项目已有数据库/Redis 容器与数据卷。
+- `scripts/runtime-config.ps1` 提供端口规划/故障分类/原子 `.env` 修改/回环 JDBC、CORS、Vite 代理同步/首次环境生成；`scripts/one-click-start.ps1` 与 `installer/runtime/one-click-start.ps1` 接线并读取实际端口；安装版用 `FRONTEND_PORT`，源码版用 `DEV_FRONTEND_PORT`。源码/安装版脚本对同一场景按相同规则工作，不能把源码 `.env` 遗留的 `FRONTEND_PORT=8088` 当作源码实际前端端口。
+- 首次生成函数仅在 `.env` 不存在时创建：模板注释保留，独立随机值写入 PostgreSQL/DB（同一值）、Redis、JWT、微信凭据；已有文件不轮换，不记录密钥到日志。
+- API 仍 64，数据库迁移仍 V1–V9，业务 Java/前端业务代码未改；版本字段统一 0.23.0。源码/安装运行时仍依赖 Windows + PowerShell 5.1 + Docker Engine/Compose；脚本自身不安装 Docker。
+- 文档：`README.md` 与 `docs/HANDOFF.md` 当前节、`docs/USER_GUIDE.md`、根 `使用说明.md`、`dist\installer\产品仓库管理系统使用说明.md`、`installer/README-INSTALL.txt` 已写 v0.23.0；三份用户说明同步 **27,443 B，SHA-256 `65b47fcc2ed9010eaed2bf22da97077dbb7560efb84c882510c4545c1f64302b`**。
+
+### B. 自动化与构建
+
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 后端全量 `mvn -B test` | **92 tests / 26 类，0 failures / 0 errors / 0 skipped，BUILD SUCCESS，01:12** | `logs\verification\backend-v023-test.log` |
+| 前端 `pnpm.cmd run build` | exit 0；1759 modules transformed，built in 14.05s；仅既有 chunk 提示 | `logs\verification\frontend-v023-build.log` |
+| `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts\test-runtime-config.ps1` | **PASS: 65 assertions，exit 0**：随机格式/DB 两处一致/各密钥独立、模板注释与无BOM、已有 .env 哈希不变、端口占用/自有端口/冲突/外部 JDBC/外部 CORS保留/代理等 | `logs\verification\runtime-config-v023-test.log` |
+| 后端包 `mvn -B -DskipTests package` | `backend\target\product-warehouse-backend-0.23.0.jar` **69,293,839 B，SHA-256 `73aafa4024c10dbf0a8fa22448be742223c253ab7de2b0ea8f7727b56ef070cf`** | 产物哈希；安装副本哈希一致 |
+| 安装包构建 | exit 0；`dist\installer\ProductWarehouse-Setup-0.23.0.exe` **118,808,419 B，SHA-256 `270c1d54cb6ae37fc5e19d140475c48e4a85fd46a2a09c1d06683c18ac365c70`**；`.sha256`/manifest一致；builtAtUtc `2026-12-31T08:18:53.7974726Z`，stagedPayloadBytes **226,459,557**，firstInstallBootstrap `scripts/setup-runtime.ps1` | `logs\verification\installer-v023-build.log`、`ProductWarehouse-Setup-manifest.json` |
+
+### C. 源码真机启动（与安装版并存）
+
+- 当时安装版 v0.22.0 仍占 8080/5173；从迁入后的源码目录用 `一键启动.exe -NoBrowser -NoPause` 启动 v0.23.0，日志 `16:07:49 WARN 端口8080上已有其他服务 VersionMismatch, 将自动选择空闲后端端口`；`16:07:53 自动配置已更新：PostgreSQL15432→15432，Redis16379→16379，后端8080→8081，前端5173→5174；原密钥与数据卷不变。`
+- `16:08:23 后端已就绪 http://127.0.0.1:8081 (v0.23.0)`；`16:08:26 前端已就绪 http://127.0.0.1:5174/`、`启动成功（用时31秒）`。源码 `.env` 保留原密钥，现 `SERVER_PORT=8081`、`DEV_FRONTEND_PORT=5174`、CORS/proxy同步，`POSTGRES_PORT=15432`、`REDIS_PORT=16379`。随后 `-Stop` 仅停源码 Java/Vite（`runtime-v023-stop.log`），旧 v0.22.0 安装版未受影响。证据 `runtime-v023-autoport-start.log`、`logs\one-click\launcher.log`。
+- 首次生成由函数测试覆盖；未删除当前真实 `.env` 来人工验证（避免破坏现有密钥/配置）。真实运行验证的是已有 .env 保存、端口占用重选与密钥不轮换。
+
+### D. 安装包真机升级与端口回退
+
+1. **标准 NSIS 覆盖成功**：复制原安装包为短路径 `E:\PWSetup-v023-test.exe`（SHA-256与原包一致），以 `/S /D=E:\ProductWarehouse` 安装到已停机的 v0.22.0，**exit0，约21.5s**。安装器停旧进程（`16:19:16 [INFO] Stopped frontend process 10676`、`Stopped backend process 14144`、`Backend and frontend stopped. PostgreSQL/Redis were left running...`）。升级后 `VERSION=0.23.0`，`app` 中唯一 `product-warehouse-backend-0.23.0.jar`，安装版 `one-click-start.ps1`/`runtime-config.ps1`/`setup-runtime.ps1`/README/JAR 均与交付源哈希一致；临时短路径副本已删除。安装包首次构建曾出现 NSIS `deflateToFile fwrite(65536) failed`，删除未完成 exe 后同一 stage 重试 exit0（最终构建日志覆盖为成功记录）。
+2. **配置与数据库保留**：升级前后安装根 `.env` 均 **1,569 B，SHA-256 `b070ec35c0642095cf72e10eb2a8f1d04057966ab34fd287050fd7aff461a2d8`**；`product-warehouse-installed-postgres-1`（ID a7fbb672…75da、created 2026-12-30T11:42:21Z）和 `product-warehouse-installed-redis-1`（ID fa6ca6d8…f4db、同刻创建）升级后仍 running/healthy、ID与创建时间未变；实际 SQL 只读探测 `pw_admin/management_system`：public 表20、成功迁移9。
+3. **安装版真实回退**：用回环监听器临时占用 8080/5173，再启动安装版。安装根 `logs\launcher.log`：`16:20:04 Runtime configuration updated: PostgreSQL 25432->25432, Redis 26379->26379, backend 8080->8081, frontend 5173->5174. Existing secrets and data volumes are preserved.`；`16:20:20 READY v0.23.0: http://127.0.0.1:5174/ (backend 23312, frontend 21000)`。随即 `health(8081)=200 {"status":"UP"}`、`info(8081)=200 app.version=0.23.0`、前端5174=200。调用安装版脚本 `-Stop -NoPause` 按实际端口停止两个进程。
+4. **恢复原首选端口并保持交付状态**：将安装根 `.env` 字节恢复为升级前原件（hash再次一致），关闭测试监听器后正常启动：`16:20:30 Starting private PostgreSQL/Redis...`、`16:20:43 READY v0.23.0: http://127.0.0.1:5173/ (backend 29320, frontend 9656)`。最终 `health(8080)=200 {"status":"UP"}`、`info(8080)=200 app.version=0.23.0`、前端根200标题产品仓库；Java来自 `E:\ProductWarehouse\runtime\jre\bin\java.exe`、Node来自 `runtime\node\node.exe`。安装版保持运行在5173/8080，源码一键栈已停止，开发Docker栈保留。
+5. 结构化证据 `logs\verification\v023-autoconfig-evidence.json`。未重跑完整业务 E2E、真实采集或卸载/重装；沿用 v0.21.0/v0.21.1 业务基线证据。本轮仅本地提交，不推送到 GitHub。
+
+## 历史记录：v0.22.0 首次安装运行环境自动准备
 
 ### A. 范围与交付
 

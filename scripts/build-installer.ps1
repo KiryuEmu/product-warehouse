@@ -80,6 +80,8 @@ $runtimeSource = Join-Path $root 'installer\runtime'
 foreach ($name in @('frontend-server.mjs', 'docker-compose.runtime.yml', 'one-click-start.ps1', 'setup-runtime.ps1')) {
     Assert-File (Join-Path $runtimeSource $name) "Runtime source $name"
 }
+$runtimeConfig = Join-Path $root 'scripts\runtime-config.ps1'
+Assert-File $runtimeConfig 'Runtime configuration helper'
 
 if (Test-Path -LiteralPath $stage) {
     $resolvedStage = [IO.Path]::GetFullPath($stage)
@@ -122,6 +124,7 @@ Copy-Item -LiteralPath (Join-Path $runtimeSource 'frontend-server.mjs') -Destina
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'docker-compose.runtime.yml') -Destination (Join-Path $stage 'server\docker-compose.runtime.yml') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'one-click-start.ps1') -Destination (Join-Path $stage 'scripts\one-click-start.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'setup-runtime.ps1') -Destination (Join-Path $stage 'scripts\setup-runtime.ps1') -Force
+Copy-Item -LiteralPath $runtimeConfig -Destination (Join-Path $stage 'scripts\runtime-config.ps1') -Force
 
 # 4. Launcher executable, icon embedded, with the same -NoBrowser/-Stop/-NoPause interface.
 Write-Host 'Compiling launcher executable...'
@@ -154,7 +157,7 @@ $manifest = [ordered]@{
     stagedPayloadBytes = $payloadBytes
     builtAtUtc = [DateTime]::UtcNow.ToString('o')
     architecture = 'win-x64'
-    prerequisites = 'First-install bootstrap prepares WSL 2 / VirtualMachinePlatform and Docker Desktop when missing; an already compatible Docker daemon with Compose v2 is reused'
+    prerequisites = 'First-install bootstrap prepares WSL 2 / VirtualMachinePlatform and Docker Desktop when missing; a compatible Docker daemon with Compose v2 is reused; occupied service ports are reassigned and loopback JDBC/CORS/proxy settings are updated automatically'
     firstInstallBootstrap = 'scripts/setup-runtime.ps1'
     runtimeSetupExitCodes = @{ ready = 0; restartRequired = 3010; elevationCancelled = 5; failed = 1 }
 }

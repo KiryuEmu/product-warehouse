@@ -142,7 +142,7 @@ async function submitJoin() {
           <div><strong>PW-LAN</strong><small>局域网交互系统 · 本地优先</small></div>
         </div>
         <div class="intro-copy">
-        <span class="intro-chip">PW-LAN v0.22.0 · 首次设置</span>
+        <span class="intro-chip">PW-LAN v0.23.0 · 首次设置</span>
           <h1>让每台设备，<br />都是同一个网络里的节点。</h1>
           <p>
             首台设备创建网络并成为根节点；其他设备使用一次性邀请码入网。设备之间使用双向证书认证，

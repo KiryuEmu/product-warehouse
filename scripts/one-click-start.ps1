@@ -37,6 +37,9 @@ $backendPidFile = Join-Path $runtimeDir 'backend.pid'
 $frontendPidFile = Join-Path $runtimeDir 'frontend.pid'
 $frontendPort = 5173
 $frontendUrl = 'http://127.0.0.1:5173/'
+$runtimeConfigScript = Join-Path $PSScriptRoot 'runtime-config.ps1'
+if (-not (Test-Path -LiteralPath $runtimeConfigScript -PathType Leaf)) { throw ('找不到运行时自动配置模块：' + $runtimeConfigScript) }
+. $runtimeConfigScript
 
 function Initialize-RuntimeDirectory {
     if (-not (Test-Path -LiteralPath $logsDir)) {
@@ -79,8 +82,9 @@ function Import-ProjectEnv {
     $envFile = Join-Path $projectDir '.env'
     $envExample = Join-Path $projectDir '.env.example'
     if (-not (Test-Path -LiteralPath $envFile) -and (Test-Path -LiteralPath $envExample)) {
-        Copy-Item -LiteralPath $envExample -Destination $envFile
-        Write-LauncherLog '未找到 .env，已从 .env.example 创建开发默认配置。' 'INFO'
+        if (Initialize-RuntimeEnvironmentFile -Path $envFile -TemplatePath $envExample) {
+            Write-LauncherLog '首次启动：已基于 .env.example 创建开发配置，并生成独立的 PostgreSQL、Redis、JWT 与微信凭据密钥。' 'INFO'
+        }
     }
     if (-not (Test-Path -LiteralPath $envFile)) {
         Write-LauncherLog '未找到 .env，将使用 application.yml 默认值。' 'WARN'
@@ -345,13 +349,16 @@ function Stop-RecordedService {
 
 function Invoke-StopMode {
     Write-LauncherLog '===== 产品仓库 · 停止一键启动的服务 =====' 'STEP'
+    Import-ProjectEnv
     $errors = 0
     $errors += Stop-RecordedService -Name '后端' -PidFile $backendPidFile -ExpectedPattern 'product-warehouse-backend-'
     $errors += Stop-RecordedService -Name '前端' -PidFile $frontendPidFile -ExpectedPattern 'node_modules[\\/]vite[\\/]bin[\\/]vite\.js'
-    $backendStill = Test-LoopbackPortOpen -Port 8080
-    $frontendStill = Test-LoopbackPortOpen -Port $frontendPort
+    $stoppedBackendPort = ConvertTo-RuntimePortValue -Value $env:SERVER_PORT -Default 8080
+    $stoppedFrontendPort = ConvertTo-RuntimePortValue -Value $env:DEV_FRONTEND_PORT -Default 5173
+    $backendStill = Test-LoopbackPortOpen -Port $stoppedBackendPort
+    $frontendStill = Test-LoopbackPortOpen -Port $stoppedFrontendPort
     if ($backendStill -or $frontendStill) {
-        Write-LauncherLog '端口 8080 或 5173 仍有服务在监听；本命令只停止由一键启动器启动并记录了 PID 的进程，其它服务不会被结束。' 'WARN'
+        Write-LauncherLog ('端口 ' + $stoppedBackendPort + ' 或 ' + $stoppedFrontendPort + ' 仍有服务在监听；本命令只停止由一键启动器启动并记录了 PID 的进程，其它服务不会被结束。') 'WARN'
     }
     if ($errors -gt 0) {
         Write-LauncherLog '停止过程中有服务未能结束，请查看上方信息。' 'ERROR'
@@ -495,36 +502,54 @@ function Invoke-Main {
     Update-SessionPath
     Import-ProjectEnv
 
-    $backendPort = 8080
-    if ($env:SERVER_PORT) {
-        $parsedPort = 0
-        if ([int]::TryParse([string]$env:SERVER_PORT, [ref]$parsedPort) -and $parsedPort -gt 0 -and $parsedPort -le 65535) {
-            $backendPort = $parsedPort
-        }
-    }
-    if (-not $env:VITE_PROXY_TARGET) {
-        $env:VITE_PROXY_TARGET = 'http://127.0.0.1:' + $backendPort
-    }
+    $backendPort = ConvertTo-RuntimePortValue -Value $env:SERVER_PORT -Default 8080
+    $frontendPort = ConvertTo-RuntimePortValue -Value $env:DEV_FRONTEND_PORT -Default 5173
+    $frontendUrl = 'http://127.0.0.1:' + $frontendPort + '/'
     $expectedVersion = Get-BackendVersionFromPom
     Write-LauncherLog ('项目版本 v' + $expectedVersion + ' · 项目目录：' + $projectDir) 'INFO'
 
-    # 先探测已有服务：同版本健康服务直接复用。
+    # 先探测已有服务：只有同版本健康后端与其对应的前端同时可用时才复用；
+    # 其他占用不再要求用户手动改端口，而是保留已有配置并选择新端口。
     $backendProbe = Get-BackendProbe -Port $backendPort -ExpectedVersion $expectedVersion
-    if ($backendProbe.State -eq 'VersionMismatch') {
-        throw ('端口 ' + $backendPort + ' 上已有产品仓库 v' + $backendProbe.Version + ' 在运行，但当前项目是 v' + $expectedVersion + '。请先停止旧服务后重试。')
-    }
-    if ($backendProbe.State -eq 'Occupied') {
-        $owner = Get-PortOwnerLabel -Port $backendPort
-        $detail = $owner
-        if (-not $detail) { $detail = '未知进程' }
-        throw ('端口 ' + $backendPort + ' 被其他程序占用（' + $detail + '；' + $backendProbe.Detail + '）。请释放该端口后重试。')
-    }
     $frontendProbe = Get-FrontendProbe
+    $reuseBackend = ($backendProbe.State -eq 'Ready')
+    $reuseFrontend = ($reuseBackend -and $frontendProbe.State -eq 'Ready')
+    if (-not $reuseBackend -and $backendProbe.State -ne 'Stopped') {
+        Write-LauncherLog ('端口 ' + $backendPort + ' 上已有其他服务（' + $backendProbe.State + '），将自动选择空闲后端端口。') 'WARN'
+    }
+    if (-not $reuseFrontend -and $frontendProbe.State -eq 'Occupied') {
+        Write-LauncherLog ('端口 ' + $frontendPort + ' 已有其他监听，将自动选择空闲前端端口。') 'WARN'
+    }
+
+    $dockerCommand = Get-Command 'docker.exe' -ErrorAction SilentlyContinue
+    if (-not $dockerCommand) { $dockerCommand = Get-Command 'docker.cmd' -ErrorAction SilentlyContinue }
+    if (-not $dockerCommand) { $dockerCommand = Get-Command 'docker' -ErrorAction SilentlyContinue }
+    $ownedPorts = @()
+    if ($dockerCommand) {
+        # docker-compose.yml fixes this project name. Own PostgreSQL/Redis
+        # mappings are reusable and keep their volumes; everything else moves.
+        $ownedPorts = @(Get-RuntimeOwnedPublishedPorts -DockerPath ([string]$dockerCommand.Source) -ProjectName 'management-system' -Services @('postgres', 'redis'))
+    }
+    if ($reuseBackend) { $ownedPorts += $backendPort }
+    if ($reuseFrontend) { $ownedPorts += $frontendPort }
+    $config = Update-RuntimeEnvironment -Path (Join-Path $projectDir '.env') -Owned $ownedPorts -SyncDatabaseUrl -SyncCors -SyncViteProxyTarget -PortKeys @{
+        postgres = 'POSTGRES_PORT'; redis = 'REDIS_PORT'; backend = 'SERVER_PORT'; frontend = 'DEV_FRONTEND_PORT'
+    } -Defaults @{ postgres = 15432; redis = 16379; backend = 8080; frontend = 5173 }
+    if ($config.Changed) {
+        Import-ProjectEnv
+        Write-LauncherLog ('自动配置已更新：PostgreSQL ' + $config.PreviousPorts.postgres + '→' + $config.Ports.postgres + '，Redis ' + $config.PreviousPorts.redis + '→' + $config.Ports.redis + '，后端 ' + $config.PreviousPorts.backend + '→' + $config.Ports.backend + '，前端 ' + $config.PreviousPorts.frontend + '→' + $config.Ports.frontend + '；原密钥与数据卷不变。') 'INFO'
+    }
+    $backendPort = [int]$config.Ports.backend
+    $frontendPort = [int]$config.Ports.frontend
+    $frontendUrl = 'http://127.0.0.1:' + $frontendPort + '/'
+    $env:VITE_PROXY_TARGET = 'http://127.0.0.1:' + $backendPort
+    if (-not $reuseBackend) { $backendProbe = Get-BackendProbe -Port $backendPort -ExpectedVersion $expectedVersion }
+    if (-not $reuseFrontend) { $frontendProbe = Get-FrontendProbe }
+    if ($backendProbe.State -eq 'Occupied' -or $backendProbe.State -eq 'VersionMismatch') {
+        throw ('自动选择的端口 ' + $backendPort + ' 刚刚被其他服务占用，请重试启动。')
+    }
     if ($frontendProbe.State -eq 'Occupied') {
-        $owner = Get-PortOwnerLabel -Port $frontendPort
-        $detail = $owner
-        if (-not $detail) { $detail = '未知进程' }
-        throw ('端口 ' + $frontendPort + ' 被其他程序占用（' + $detail + '；' + $frontendProbe.Detail + '）。请释放该端口后重试。')
+        throw ('自动选择的端口 ' + $frontendPort + ' 刚刚被其他服务占用，请重试启动。')
     }
 
     $backendProcess = $null
@@ -647,7 +672,7 @@ try {
     Write-Host ''
     Write-Host '排障建议：' -ForegroundColor Yellow
     Write-Host '  1. 先查看上方错误与 logs\one-click\ 下的日志。' -ForegroundColor DarkGray
-    Write-Host '  2. 确认已安装 Java 21、Node.js 20.19+、pnpm、Docker，且 8080 / 5173 空闲。' -ForegroundColor DarkGray
+    Write-Host '  2. 确认已安装 Java 21、Node.js 20.19+、pnpm、Docker；端口被占用时会自动切换到空闲端口。' -ForegroundColor DarkGray
     Write-Host '  3. 更多说明见 README.md 的「一键启动」章节。' -ForegroundColor DarkGray
     exit 1
 }

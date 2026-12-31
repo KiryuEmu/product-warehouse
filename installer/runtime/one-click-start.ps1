@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 # Product Warehouse installed-edition runtime. Self-contained: bundled JRE + Node,
 # Docker Desktop is used only for this installation's PostgreSQL and Redis.
 param(
@@ -27,6 +27,9 @@ $script:dockerPath = $null
 $script:backendPort = 8080
 $script:frontendPort = 5173
 $script:projectName = 'product-warehouse-installed'
+$runtimeConfigScript = Join-Path $PSScriptRoot 'runtime-config.ps1'
+if (-not (Test-Path -LiteralPath $runtimeConfigScript -PathType Leaf)) { throw 'Runtime configuration helper is missing. Please reinstall.' }
+. $runtimeConfigScript
 
 function Write-RuntimeLog {
     param([string]$Message, [string]$Level = 'INFO')
@@ -61,7 +64,7 @@ function Initialize-EnvFile {
     $credentialKey = New-RandomHex 32
     $lines = @(
         '# Product Warehouse installed edition - generated once, preserved by upgrades.',
-        '# Keep this file private. Edit ports before first start only if the defaults are occupied.',
+        '# Keep this file private. Occupied ports are reassigned automatically and recorded here.',
         'POSTGRES_DB=management_system',
         'POSTGRES_USER=pw_admin',
         ("POSTGRES_PASSWORD=$pgPassword"),
@@ -315,8 +318,26 @@ function Invoke-Start {
         Write-RuntimeLog 'Recorded processes are unhealthy; restarting them.' 'WARN'
     }
     Stop-RuntimeProcesses
-    if (Test-PortOpen $script:backendPort) { throw ("Backend port {0} is already used by another process. Stop it or edit SERVER_PORT in .env." -f $script:backendPort) }
-    if (Test-PortOpen $script:frontendPort) { throw ("Frontend port {0} is already used by another process. Stop it or edit FRONTEND_PORT in .env." -f $script:frontendPort) }
+    # v0.23+: keep existing secrets and explicit configuration, but reconcile
+    # occupied/invalid ports before starting the stack. A port published by this
+    # installation's own PostgreSQL/Redis container is reusable and keeps its
+    # named volume. Backend/frontend listeners started above are already stopped.
+    $dockerCli = Resolve-DockerPath
+    $ownedPorts = @()
+    if ($dockerCli) {
+        $ownedPorts = @(Get-RuntimeOwnedPublishedPorts -DockerPath $dockerCli -ProjectName $script:projectName -Services @('postgres', 'redis'))
+    }
+    $config = Update-RuntimeEnvironment -Path $envFile -Owned $ownedPorts -SyncDatabaseUrl -SyncCors -PortKeys @{
+        postgres = 'POSTGRES_PORT'; redis = 'REDIS_PORT'; backend = 'SERVER_PORT'; frontend = 'FRONTEND_PORT'
+    } -Defaults @{ postgres = 25432; redis = 26379; backend = 8080; frontend = 5173 }
+    if ($config.Changed) {
+        Import-RuntimeEnv
+        Write-RuntimeLog ("Runtime configuration updated: PostgreSQL {0}->{1}, Redis {2}->{3}, backend {4}->{5}, frontend {6}->{7}. Existing secrets and data volumes are preserved." -f $config.PreviousPorts.postgres, $config.Ports.postgres, $config.PreviousPorts.redis, $config.Ports.redis, $config.PreviousPorts.backend, $config.Ports.backend, $config.PreviousPorts.frontend, $config.Ports.frontend)
+    }
+    # Recheck after selection so a race or an unavailable port never silently
+    # hands the wrong listener to Spring Boot, Node, or Docker.
+    if (Test-PortOpen $script:backendPort) { throw ("Backend port {0} became unavailable while selecting runtime ports. Retry startup." -f $script:backendPort) }
+    if (Test-PortOpen $script:frontendPort) { throw ("Frontend port {0} became unavailable while selecting runtime ports. Retry startup." -f $script:frontendPort) }
     $script:dockerPath = Resolve-DockerPath
     Write-RuntimeLog ("Starting private PostgreSQL/Redis stack '{0}'..." -f $script:projectName)
     Initialize-DockerInfra
