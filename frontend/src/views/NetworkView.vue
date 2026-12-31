@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Document, Monitor, Refresh, Tickets, UserFilled } from '@element-plus/icons-vue'
 import {
   networkApi,
+  type DiscoveryView,
+  type NetworkAssociation,
   type NetworkAudit,
   type NetworkDirectoryUser,
   type NetworkInvite,
   type NetworkNode,
   type NetworkOutgoing,
 } from '@/api/network'
+import SendShareDialog from '@/components/SendShareDialog.vue'
 import { useNetworkStore } from '@/stores/network'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime, roleText } from '@/utils/dict'
@@ -23,6 +26,11 @@ const nodes = ref<NetworkNode[]>([])
 const directory = ref<NetworkDirectoryUser[]>([])
 const outgoing = ref<NetworkOutgoing[]>([])
 const auditRows = ref<NetworkAudit[]>([])
+const discovery = ref<DiscoveryView | null>(null)
+const associations = ref<NetworkAssociation[]>([])
+const discoveryBusy = ref(false)
+const shareOpen = ref(false)
+const shareKind = ref<'SHOP' | 'MEMBER'>('SHOP')
 const invite = ref<NetworkInvite | null>(null)
 const loading = ref(false)
 const syncing = ref(false)
@@ -32,7 +40,14 @@ let timer: number | undefined
 
 const isAdmin = computed(() => auth.hasRole('ADMIN'))
 const canReadNodes = computed(() => network.initialized)
-const canReadOutgoing = computed(() => auth.hasPerm('product:write'))
+const canReadOutgoing = computed(
+  () => auth.hasPerm('product:write') || auth.hasPerm('shop:write') || auth.hasPerm('user:read'),
+)
+const canShareShops = computed(() => network.initialized && auth.hasPerm('shop:write'))
+const canShareMembers = computed(() => network.initialized && auth.hasPerm('user:read'))
+const discoverablePeers = computed(() =>
+  (discovery.value?.peers ?? []).filter((peer) => peer.nodeId !== status.value?.nodeId),
+)
 const status = computed(() => network.status)
 const inviteRemaining = computed(() => {
   if (!invite.value) return 0
@@ -64,14 +79,22 @@ const auditActionLabel = (value: string): string => {
     sync: '同步目录',
     account_created: '创建成员账号',
     account_status_changed: '变更成员状态',
-    transfer_sent: '发送商品',
-    transfer_received: '收到商品',
+    transfer_sent: '发送共享信息',
+    transfer_received: '收到共享信息',
     transfer_imported: '导入收件箱',
     transfer_rejected: '拒绝收件包',
+    discovery_enabled: '开启局域网发现',
+    discovery_disabled: '关闭局域网发现',
+    network_joined_via_discovery: '通过发现入网',
+    peer_associated: '关联发现的设备',
   }
   return labels[value] ?? value
 }
 const directoryStatusLabel = (value: string): string => (value === 'ACTIVE' ? '启用' : '停用')
+const kindLabel = (value: string): string =>
+  ({ PRODUCT: '商品', SHOP: '店铺', MEMBER: '成员名片' })[value] ?? value
+const peerStatusLabel = (value: string): string => (value === 'ASSOCIATED' ? '已关联' : '已发现')
+const peerStatusTone = (value: string): 'success' | 'info' => (value === 'ASSOCIATED' ? 'success' : 'info')
 
 async function copyText(text: string, showSuccess = true): Promise<boolean> {
   try {
@@ -123,6 +146,10 @@ async function load(silent = false) {
     } else {
       auditRows.value = []
     }
+    jobs.push(
+      networkApi.discovery().then((view) => { discovery.value = view }).catch(() => { discovery.value = null }),
+      networkApi.associations().then((rows) => { associations.value = rows }).catch(() => { associations.value = [] }),
+    )
     await Promise.allSettled(jobs)
   } catch (error) {
     if (!silent) ElMessage.error(error instanceof Error ? error.message : '读取网络状态失败')
@@ -143,6 +170,61 @@ async function syncNow() {
   } finally {
     syncing.value = false
   }
+}
+
+async function toggleDiscovery(value: string | number | boolean) {
+  if (discoveryBusy.value || !isAdmin.value) return
+  discoveryBusy.value = true
+  try {
+    discovery.value = await networkApi.setDiscovery(Boolean(value))
+    ElMessage.success(discovery.value.enabled ? '已开启局域网设备发现' : '已关闭局域网设备发现')
+    await load(true)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '切换局域网发现状态失败')
+  } finally {
+    discoveryBusy.value = false
+  }
+}
+
+async function scanDiscovery() {
+  if (discoveryBusy.value || !isAdmin.value) return
+  discoveryBusy.value = true
+  try {
+    discovery.value = await networkApi.scanDiscovery()
+    ElMessage.success(`扫描完成，当前发现 ${discoverablePeers.value.length} 台其他设备`)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '扫描局域网设备失败')
+  } finally {
+    discoveryBusy.value = false
+  }
+}
+
+async function associatePeer(peer: { nodeId: string; nodeName: string; nodeCode: string }) {
+  if (discoveryBusy.value || !isAdmin.value) return
+  try {
+    await ElMessageBox.confirm(
+      `将把「${peer.nodeName}」（${peer.nodeCode}）记录为本机关联设备。仅保存它的公开地址与证书指纹；关联本身不会授予网络访问权限，也不会同步任何数据。确定关联吗？`,
+      '关联发现的设备',
+      { type: 'info', confirmButtonText: '确认关联', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  discoveryBusy.value = true
+  try {
+    discovery.value = await networkApi.associateDiscovered(peer.nodeId)
+    ElMessage.success('已关联该设备，可在发件或共享时看到它的公开地址与证书指纹')
+    await load(true)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '关联设备失败，请重新扫描后再试')
+  } finally {
+    discoveryBusy.value = false
+  }
+}
+
+function openShare(kind: 'SHOP' | 'MEMBER') {
+  shareKind.value = kind
+  shareOpen.value = true
 }
 
 async function createInvite() {
@@ -245,7 +327,7 @@ onUnmounted(() => {
         </div>
         <div class="hero-foot">
           <span>账号统一使用 <code>用户名@节点码</code> 登录，由归属设备核验密码。</span>
-          <el-button class="hero-link" text @click="router.push('/inbox')">打开收到的商品 →</el-button>
+          <el-button class="hero-link" text @click="router.push('/inbox')">打开收到的共享信息 →</el-button>
         </div>
       </section>
 
@@ -277,10 +359,85 @@ onUnmounted(() => {
             </div>
           </section>
 
+          <section v-if="network.initialized" class="panel discovery-panel">
+            <div class="panel-title">
+              <div>
+                <h3><span class="step-dot">2</span>局域网自动发现</h3>
+                <p>通过局域网 UDP 广播寻找运行本系统的其他设备。发现只交换节点名称、节点码、网络指纹、公开地址与证书指纹等最小公开信息，不会自动建立信任或同步数据。</p>
+              </div>
+              <div class="discovery-actions">
+                <el-switch
+                  :model-value="discovery?.enabled ?? false"
+                  :disabled="!isAdmin || discoveryBusy || discovery?.supported === false || !status?.agentAvailable"
+                  active-text="发现已开启"
+                  inactive-text="发现已关闭"
+                  @change="toggleDiscovery"
+                />
+                <el-button
+                  size="small"
+                  :disabled="!isAdmin || discoveryBusy || discovery?.enabled !== true || !status?.agentAvailable"
+                  :loading="discoveryBusy"
+                  @click="scanDiscovery"
+                >立即扫描</el-button>
+              </div>
+            </div>
+            <div v-if="discovery?.supported === false" class="empty-line">当前认证助手版本不支持局域网发现，请升级认证助手，或继续使用上面的邀请码方式入网。</div>
+            <template v-else>
+              <div class="discovery-meta">
+                <span>UDP 端口 <code>{{ discovery?.port ?? '—' }}</code></span>
+                <span>{{ discovery?.running ? '正在监听与广播' : '未开启（先打开左侧开关）' }}</span>
+                <span v-if="discovery">设备记录 {{ discovery.ttlSeconds }} 秒后过期 · 每 {{ discovery.scanIntervalSeconds }} 秒广播一次</span>
+              </div>
+              <el-table v-if="discoverablePeers.length" :data="discoverablePeers" class="network-table">
+                <el-table-column label="设备名称" min-width="170">
+                  <template #default="{ row }">
+                    <div class="device-cell">
+                      <span class="device-icon"><el-icon><Monitor /></el-icon></span>
+                      <div>
+                        <strong>{{ row.nodeName || '未命名设备' }} <el-tag size="small" :type="row.role === 'ROOT' ? 'primary' : 'info'" effect="plain">{{ row.role === 'ROOT' ? '根节点' : '成员节点' }}</el-tag></strong>
+                        <small>节点码 {{ row.nodeCode }} · {{ row.networkName || '未命名网络' }}</small>
+                      </div>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="发现地址" min-width="150">
+                  <template #default="{ row }"><code class="mono-small">{{ row.address }}:{{ row.port }}</code><br><code class="mono-small">{{ row.advertiseUrl }}</code></template>
+                </el-table-column>
+                <el-table-column label="最近发现" width="150">
+                  <template #default="{ row }"><span class="mono-small">{{ toTime(row.lastSeen) }}</span></template>
+                </el-table-column>
+                <el-table-column label="状态与操作" width="150">
+                  <template #default="{ row }">
+                    <div class="peer-actions">
+                      <el-tag size="small" :type="peerStatusTone(row.status)" effect="light">{{ peerStatusLabel(row.status) }}</el-tag>
+                      <el-button
+                        v-if="isAdmin && row.status !== 'ASSOCIATED'"
+                        size="small"
+                        type="primary"
+                        plain
+                        :disabled="discoveryBusy"
+                        @click="associatePeer(row)"
+                      >关联设备</el-button>
+                    </div>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div v-else class="empty-line">还没有发现其他设备。开启发现后，请确认对方也开启发现且与本机在同一网段；Windows 防火墙可能需要放行认证助手的 UDP 端口。</div>
+              <div v-if="associations.length" class="assoc-list">
+                <strong>本机已关联设备</strong>
+                <div v-for="item in associations" :key="item.nodeId" class="assoc-row">
+                  <span>{{ item.nodeName }} <code>{{ item.nodeCode }}</code></span>
+                  <code class="mono-small">{{ item.advertiseUrl }}</code>
+                  <small>关联于 {{ toTime(item.associatedAt) }}</small>
+                </div>
+              </div>
+            </template>
+          </section>
+
           <section v-if="canReadNodes" class="panel">
             <div class="panel-title">
               <div>
-                <h3><span class="step-dot">2</span>已信任设备</h3>
+                <h3><span class="step-dot">3</span>已信任设备</h3>
                 <p>设备通过双向 TLS 证书相互认证。每台设备都有独立节点码，本机标记为当前设备。</p>
               </div>
               <el-tag round effect="plain">{{ nodes.length }} 台设备</el-tag>
@@ -314,18 +471,24 @@ onUnmounted(() => {
           <section v-if="canReadOutgoing" class="panel">
             <div class="panel-title">
               <div>
-                <h3><span class="step-dot">3</span>最近发件</h3>
-                <p>发送成功后仅表示商品已送达对方隔离收件箱，对方确认导入后才会出现在其商品仓库。</p>
+                <h3><span class="step-dot">4</span>共享信息与最近发件</h3>
+                <p>可将商品、店铺资料或成员名片显式发送给已信任设备。送达后仅进入对方隔离收件箱，对方确认导入后才会写入其本地数据。</p>
               </div>
               <el-button text @click="router.push('/products')">前往商品仓库发送 →</el-button>
             </div>
-            <div v-if="outgoing.length === 0" class="empty-line">还没有发件记录。在「商品仓库」点击「发送到设备」选择商品与目标设备。</div>
+            <div class="share-actions">
+              <el-button type="primary" plain size="small" :disabled="!canShareShops" @click="openShare('SHOP')">发送店铺资料</el-button>
+              <el-button type="primary" plain size="small" :disabled="!canShareMembers" @click="openShare('MEMBER')">共享成员名片</el-button>
+              <span class="share-hint">店铺不含平台令牌/凭据；成员仅发送只读名片，不创建账号、不授予角色。</span>
+            </div>
+            <div v-if="outgoing.length === 0" class="empty-line">还没有发件记录。商品在「商品仓库」点击「发送到设备」；店铺与成员名片可使用上方按钮发送。</div>
             <div v-else class="outbox-list">
               <div v-for="item in outgoing" :key="item.transferId" class="outbox-row">
                 <div class="outbox-main">
                   <div class="outbox-title">
                     <el-tag size="small" :type="outgoingTone(item.status)" effect="light">{{ outgoingLabel(item.status) }}</el-tag>
-                    <strong>{{ item.productTitles?.slice(0, 2).join('、') || item.productCount + ' 个商品' }}<span v-if="item.productCount > 2"> 等 {{ item.productCount }} 件</span></strong>
+                    <el-tag size="small" type="info" effect="plain">{{ kindLabel(item.packageKind) }}</el-tag>
+                    <strong>{{ item.productTitles?.slice(0, 2).join('、') || item.productCount + ' 项' }}<span v-if="item.productCount > 2"> 等 {{ item.productCount }} 件</span></strong>
                   </div>
                   <span class="outbox-meta">发往 {{ item.targetNodeName }}（{{ item.targetNodeCode }}） · {{ item.actorHandle }} · {{ toTime(item.updatedAt || item.createdAt) }}</span>
                   <span v-if="item.note" class="outbox-note">留言：{{ item.note }}</span>
@@ -384,11 +547,13 @@ onUnmounted(() => {
             <div>
               <strong>使用提示</strong>
               <p>不同设备需在浏览器地址栏使用同一局域网访问；跨节点登录时，账号归属设备必须在线。归属设备离线时本机已登录用户与本地数据仍可使用。</p>
+              <p>自动发现依赖局域网 UDP 广播，不会跨网段工作；多网卡、VPN 或 Windows 防火墙拦截时可能发现不到设备，此时请放行认证助手端口，或改用邀请码/手动地址继续协作。</p>
             </div>
           </section>
         </div>
       </div>
     </template>
+    <SendShareDialog v-model="shareOpen" :kind="shareKind" @sent="load(true)" />
   </div>
 </template>
 
@@ -456,6 +621,18 @@ onUnmounted(() => {
 .device-cell small { margin-top: 2px; font-size: 11px; color: #64748b; }
 .mono-small { font-size: 11px; color: #475569; word-break: break-all; }
 .fingerprint { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; color: #64748b; }
+.discovery-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+.discovery-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; font-size: 11.5px; color: #64748b; }
+.discovery-meta code { padding: 1px 5px; font-size: 11px; color: #4338ca; background: #eef2ff; border-radius: 4px; }
+.peer-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.assoc-list { margin-top: 12px; padding: 10px 12px; background: #f8fafc; border: 1px solid #e8eef6; border-radius: 12px; }
+.assoc-list > strong { display: block; margin-bottom: 6px; font-size: 12px; color: #475569; }
+.assoc-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 5px 0; font-size: 11.5px; color: #334155; border-top: 1px solid #eef2f7; }
+.assoc-row:first-of-type { border-top: 0; }
+.assoc-row code { padding: 1px 5px; font-size: 10.5px; color: #4338ca; background: #eef2ff; border-radius: 4px; }
+.assoc-row small { color: #94a3b8; }
+.share-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; padding: 10px 12px; background: #f8fafc; border: 1px solid #e8eef6; border-radius: 12px; }
+.share-hint { font-size: 11.5px; color: #64748b; }
 .empty-line { padding: 12px 2px 4px; font-size: 12px; line-height: 1.7; color: #94a3b8; }
 .outbox-list, .audit-list, .directory-list { display: flex; flex-direction: column; }
 .outbox-row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid #f1f5f9; }

@@ -88,6 +88,7 @@ public final class NetworkDtos {
 
     public record OutgoingView(
             String transferId,
+            String packageKind,
             String targetNodeId,
             String targetNodeCode,
             String targetNodeName,
@@ -116,9 +117,39 @@ public final class NetworkDtos {
     ) {
     }
 
+    public record InboxShopView(
+            String shopKey,
+            String name,
+            String platform,
+            String platformShopId,
+            String status,
+            String remark,
+            String ownerDisplayName,
+            String orgName
+    ) {
+    }
+
+    /**
+     * A read-only directory card for a member of another node. Importing it never creates a
+     * local account, never assigns roles and never imports any credential.
+     */
+    public record InboxMemberView(
+            String memberKey,
+            String handle,
+            String displayName,
+            String role,
+            String homeNodeCode,
+            String homeNodeName,
+            String orgName,
+            String parentHandle,
+            String status
+    ) {
+    }
+
     public record InboxView(
             String transferId,
             String manifestHash,
+            String packageKind,
             String senderNodeId,
             String senderNodeCode,
             String senderNodeName,
@@ -129,7 +160,23 @@ public final class NetworkDtos {
             int productCount,
             long totalBytes,
             List<InboxProductView> products,
+            List<InboxShopView> shops,
+            List<InboxMemberView> members,
             List<String> warnings
+    ) {
+    }
+
+    /**
+     * Generic result for importing any package kind. Products, shops and directory cards are
+     * all acknowledged only after every item was imported or skipped as an already-imported duplicate.
+     */
+    public record PackageImportResult(
+            String transferId,
+            String packageKind,
+            List<String> importedRefs,
+            List<String> importedTitles,
+            List<String> skipped,
+            boolean acknowledged
     ) {
     }
 
@@ -148,6 +195,81 @@ public final class NetworkDtos {
     public record AuditView(
             Long id, Instant occurredAt, String actorUid, String actorHandle,
             String action, String target, String detail
+    ) {
+    }
+
+    public record ShopTransferRequest(
+            @NotEmpty(message = "请选择要发送的店铺") @Size(max = 100, message = "一次最多发送 100 个店铺")
+            List<Long> shopIds,
+            @NotBlank(message = "请选择目标设备") String targetNodeId,
+            @Size(max = 500, message = "留言最多 500 字") String note
+    ) {
+    }
+
+    public record MemberTransferRequest(
+            @NotEmpty(message = "请选择要共享的成员") @Size(max = 100, message = "一次最多共享 100 个成员")
+            List<Long> memberIds,
+            @NotBlank(message = "请选择目标设备") String targetNodeId,
+            @Size(max = 500, message = "留言最多 500 字") String note
+    ) {
+    }
+
+    // ------------------------------------------------------------------ LAN discovery
+
+    public record DiscoveryPeerView(
+            String nodeId,
+            String nodeCode,
+            String nodeName,
+            String role,
+            String networkId,
+            String networkName,
+            String networkFingerprint,
+            String rootUrl,
+            String advertiseUrl,
+            String certificateFingerprint,
+            String protocolVersion,
+            String address,
+            int port,
+            long lastSeen,
+            long expiresAt,
+            String status
+    ) {
+    }
+
+    public record DiscoveryView(
+            boolean supported,
+            boolean enabled,
+            int port,
+            boolean running,
+            int ttlSeconds,
+            int scanIntervalSeconds,
+            List<DiscoveryPeerView> peers
+    ) {
+    }
+
+    public record DiscoveryConfigRequest(@NotNull(message = "缺少 enabled") Boolean enabled) {
+    }
+
+    public record DiscoveryJoinRequest(
+            @NotBlank(message = "请选择已发现的设备") @Size(max = 64) String nodeId,
+            @NotBlank(message = "邀请码不能为空") @Size(max = 16000) String inviteCode,
+            @NotBlank(message = "设备名称不能为空") @Size(min = 2, max = 80) String nodeName
+    ) {
+    }
+
+    public record DiscoveryAssociateRequest(
+            @NotBlank(message = "请选择要关联的设备") @Size(max = 64) String nodeId
+    ) {
+    }
+
+    public record AssociationView(
+            String nodeId,
+            String nodeCode,
+            String nodeName,
+            String advertiseUrl,
+            String certificateFingerprint,
+            String networkFingerprint,
+            long associatedAt
     ) {
     }
 }

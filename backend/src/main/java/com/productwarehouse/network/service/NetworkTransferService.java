@@ -10,22 +10,35 @@ import com.productwarehouse.common.exception.BusinessException;
 import com.productwarehouse.common.model.PlatformType;
 import com.productwarehouse.common.util.UuidV7;
 import com.productwarehouse.config.AppProperties;
+import com.productwarehouse.distribution.repository.ShopDistributionRepository;
+import com.productwarehouse.identity.api.UserSummaryResponse;
+import com.productwarehouse.identity.service.DirectoryService;
+import com.productwarehouse.identity.service.UserService;
 import com.productwarehouse.media.service.MediaStorageService;
 import com.productwarehouse.network.agent.AgentControlClient;
 import com.productwarehouse.network.api.NetworkDtos.ImportResult;
+import com.productwarehouse.network.api.NetworkDtos.InboxMemberView;
 import com.productwarehouse.network.api.NetworkDtos.InboxProductView;
+import com.productwarehouse.network.api.NetworkDtos.InboxShopView;
 import com.productwarehouse.network.api.NetworkDtos.InboxView;
+import com.productwarehouse.network.api.NetworkDtos.MemberTransferRequest;
 import com.productwarehouse.network.api.NetworkDtos.OutgoingView;
+import com.productwarehouse.network.api.NetworkDtos.PackageImportResult;
 import com.productwarehouse.network.api.NetworkDtos.RejectResult;
+import com.productwarehouse.network.api.NetworkDtos.ShopTransferRequest;
 import com.productwarehouse.network.api.NetworkDtos.TransferRequest;
 import com.productwarehouse.network.entity.NetworkAccount;
 import com.productwarehouse.network.entity.NetworkAudit;
 import com.productwarehouse.network.entity.NetworkImport;
 import com.productwarehouse.network.entity.NetworkOutgoing;
+import com.productwarehouse.network.entity.NetworkSharedMember;
+import com.productwarehouse.network.entity.NetworkShopImport;
 import com.productwarehouse.network.repository.NetworkAccountRepository;
 import com.productwarehouse.network.repository.NetworkAuditRepository;
 import com.productwarehouse.network.repository.NetworkImportRepository;
 import com.productwarehouse.network.repository.NetworkOutgoingRepository;
+import com.productwarehouse.network.repository.NetworkSharedMemberRepository;
+import com.productwarehouse.network.repository.NetworkShopImportRepository;
 import com.productwarehouse.product.dto.ProductDetailResponse;
 import com.productwarehouse.product.dto.ProductRequest;
 import com.productwarehouse.product.dto.ProductSkuRequest;
@@ -37,6 +50,12 @@ import com.productwarehouse.product.repository.ProductRepository;
 import com.productwarehouse.product.service.ProductService;
 import com.productwarehouse.security.DataScopeService;
 import com.productwarehouse.security.UserPrincipal;
+import com.productwarehouse.shop.dto.ShopRequest;
+import com.productwarehouse.shop.dto.ShopResponse;
+import com.productwarehouse.shop.entity.Shop;
+import com.productwarehouse.shop.entity.ShopStatus;
+import com.productwarehouse.shop.repository.ShopRepository;
+import com.productwarehouse.shop.service.ShopService;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
@@ -106,6 +125,13 @@ public class NetworkTransferService {
     private final NetworkOutgoingRepository outgoingRepository;
     private final NetworkImportRepository importRepository;
     private final NetworkAuditRepository auditRepository;
+    private final ShopService shopService;
+    private final ShopRepository shopRepository;
+    private final ShopDistributionRepository shopDistributionRepository;
+    private final UserService userService;
+    private final NetworkShopImportRepository shopImportRepository;
+    private final NetworkSharedMemberRepository sharedMemberRepository;
+    private final DirectoryService directoryService;
 
     public List<OutgoingView> listOutgoing(UserPrincipal actor) {
         requireEnabled();
@@ -114,17 +140,37 @@ public class NetworkTransferService {
                 .map(NetworkAccount::getNetworkUid).orElse("");
         return outgoingRepository.findAllByOrderByCreatedAtDesc().stream()
                 .filter(out -> admin || out.getActorUid().equals(actorUid))
+                .filter(out -> canUseKind(actor, out.getPackageKind() == null ? "PRODUCT" : out.getPackageKind()))
                 .map(this::toOutgoingView)
                 .toList();
     }
 
-    public List<InboxView> inbox() {
+    public List<InboxView> inbox(UserPrincipal actor) {
         requireEnabled();
         List<InboxView> result = new ArrayList<>();
         for (JsonNode pkg : agent.inbox()) {
-            result.add(toInboxView(pkg));
+            InboxView view = toInboxView(pkg);
+            if (canUseKind(actor, view.packageKind())) {
+                result.add(view);
+            }
         }
         return result;
+    }
+
+    /** Which package kinds an account may list and import; enforced again on import. */
+    private static boolean canUseKind(UserPrincipal actor, String kind) {
+        if (actor == null || actor.permissions() == null) {
+            return false;
+        }
+        if (actor.roles() != null && actor.roles().contains("ADMIN")) {
+            return true;
+        }
+        return switch (kind == null ? "PRODUCT" : kind) {
+            case "SHOP" -> actor.permissions().contains("shop:write");
+            case "MEMBER" -> actor.permissions().contains("user:read");
+            case "PRODUCT" -> actor.permissions().contains("product:write");
+            default -> actor.roles() != null && actor.roles().contains("ADMIN");
+        };
     }
 
     /**
@@ -301,14 +347,251 @@ public class NetworkTransferService {
     }
 
     /**
+     * Sends non-secret storefront metadata for the selected shops. Platform credentials,
+     * cookies and tokens are never read or put into the manifest; the recipient creates a
+     * fresh local shop owned by the importing operator after explicit confirmation.
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public OutgoingView sendShops(UserPrincipal actor, ShopTransferRequest request) {
+        requireEnabled();
+        requirePermission(actor, "shop:write", "当前账号没有发送店铺的权限（shop:write）");
+        NetworkAccount account = requireAccount(actor);
+        JsonNode status = agent.status();
+        requireInitialized(status);
+        JsonNode target = requireTarget(status, request.targetNodeId(), "店铺");
+        if (request.shopIds() == null || request.shopIds().isEmpty()) {
+            throw BusinessException.badRequest("请选择要发送的店铺");
+        }
+        LinkedHashSet<Long> ids = new LinkedHashSet<>(request.shopIds());
+        if (ids.size() > 100) {
+            throw BusinessException.badRequest("单次最多发送 100 个店铺，请分批发送");
+        }
+        var scope = dataScopeService.resolve(actor);
+        Map<Long, String> userNames = directoryService.userDisplayNames();
+        Map<Long, String> orgNames = directoryService.orgNames();
+        String transferId = UuidV7.next();
+        String note = request.note() == null ? "" : request.note().trim();
+        List<Map<String, Object>> items = new ArrayList<>();
+        List<String> titles = new ArrayList<>();
+        for (Long id : ids) {
+            Shop shop = shopRepository.findById(id)
+                    .orElseThrow(() -> BusinessException.notFound("店铺不存在或无权发送：" + id));
+            boolean visible = scope.allows(shop.getOrgId(), shop.getOwnerId(), actor.id())
+                    || shopDistributionRepository.existsByShopIdAndToUserId(shop.getId(), actor.id());
+            if (!visible) {
+                throw BusinessException.forbidden("只能发送自己数据范围内的店铺：" + shop.getName());
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("shopKey", UuidV7.next());
+            item.put("name", shop.getName());
+            item.put("platform", shop.getPlatform() == null ? null : shop.getPlatform().name());
+            item.put("platformShopId", blankToNull(shop.getPlatformShopId()));
+            item.put("status", shop.getStatus() == null ? null : shop.getStatus().name());
+            item.put("remark", shop.getRemark());
+            item.put("ownerDisplayName", clamp(userNames.get(shop.getOwnerId()), 120));
+            item.put("orgName", clamp(orgNames.get(shop.getOrgId()), 120));
+            String contentHash = contentHashOf(item);
+            item.put("contentHash", contentHash);
+            items.add(item);
+            titles.add(shop.getName());
+        }
+        Map<String, Object> manifest = baseManifest(transferId, "SHOP", "pw-shop-bundle", account, note);
+        manifest.put("items", items);
+        manifest.put("media", List.of());
+        return deliver(account, target, transferId, "SHOP", manifest, items.size(), titles, note, 0);
+    }
+
+    /**
+     * Sends safe directory cards (username, display name, role label, organisation and
+     * parent relationship). Passwords, reset secrets, tokens and private keys never enter
+     * the payload, and importing creates no account, no role assignment and no membership.
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public OutgoingView sendMembers(UserPrincipal actor, MemberTransferRequest request) {
+        requireEnabled();
+        requirePermission(actor, "user:read", "当前账号没有发送成员信息的权限（user:read）");
+        NetworkAccount account = requireAccount(actor);
+        JsonNode status = agent.status();
+        requireInitialized(status);
+        JsonNode target = requireTarget(status, request.targetNodeId(), "成员");
+        if (request.memberIds() == null || request.memberIds().isEmpty()) {
+            throw BusinessException.badRequest("请选择要发送的成员");
+        }
+        LinkedHashSet<Long> ids = new LinkedHashSet<>(request.memberIds());
+        if (ids.size() > 100) {
+            throw BusinessException.badRequest("单次最多发送 100 个成员，请分批发送");
+        }
+        Map<Long, UserSummaryResponse> visible = new LinkedHashMap<>();
+        for (UserSummaryResponse user : userService.list(actor)) {
+            visible.put(user.id(), user);
+        }
+        String nodeCode = text(status, "nodeCode");
+        String nodeName = text(status, "nodeName");
+        String transferId = UuidV7.next();
+        String note = request.note() == null ? "" : request.note().trim();
+        List<Map<String, Object>> items = new ArrayList<>();
+        List<String> titles = new ArrayList<>();
+        for (Long id : ids) {
+            UserSummaryResponse user = visible.get(id);
+            if (user == null) {
+                throw BusinessException.forbidden("成员不存在或不在可发送范围内：" + id);
+            }
+            String role = user.roles() == null || user.roles().isEmpty() ? null : user.roles().get(0);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("memberKey", UuidV7.next());
+            item.put("handle", clamp(user.username(), 128));
+            item.put("displayName", clamp(user.displayName() == null || user.displayName().isBlank()
+                    ? user.username() : user.displayName(), 120));
+            item.put("role", clamp(role, 32));
+            item.put("homeNodeCode", clamp(nodeCode, 32));
+            item.put("homeNodeName", clamp(nodeName, 120));
+            item.put("orgName", clamp(user.orgName(), 120));
+            item.put("parentHandle", user.parentId() == null ? null
+                    : visible.containsKey(user.parentId())
+                    ? clamp(visible.get(user.parentId()).username(), 128)
+                    : clamp(user.parentName(), 128));
+            item.put("status", clamp(user.status(), 16));
+            String contentHash = contentHashOf(item);
+            item.put("contentHash", contentHash);
+            items.add(item);
+            titles.add(text(mapper.valueToTree(item), "displayName"));
+        }
+        Map<String, Object> manifest = baseManifest(transferId, "MEMBER", "pw-member-bundle", account, note);
+        manifest.put("items", items);
+        manifest.put("media", List.of());
+        return deliver(account, target, transferId, "MEMBER", manifest, items.size(), titles, note, 0);
+    }
+
+    private Map<String, Object> baseManifest(String transferId, String kind, String format,
+                                             NetworkAccount account, String note) {
+        Map<String, Object> manifest = new LinkedHashMap<>();
+        manifest.put("manifestFormat", format);
+        manifest.put("manifestVersion", 1);
+        manifest.put("packageKind", kind);
+        manifest.put("transferId", transferId);
+        manifest.put("createdAt", System.currentTimeMillis());
+        manifest.put("senderHandle", account.getHandle());
+        manifest.put("note", note);
+        return manifest;
+    }
+
+    private static void requireInitialized(JsonNode status) {
+        if (!status.path("initialized").asBoolean(false)) {
+            throw BusinessException.conflict("本机尚未创建或加入网络，请先完成初始化");
+        }
+    }
+
+    private static void requirePermission(UserPrincipal actor, String permission, String message) {
+        if (actor == null || actor.permissions() == null || !actor.permissions().contains(permission)) {
+            throw BusinessException.forbidden(message);
+        }
+    }
+
+    private JsonNode requireTarget(JsonNode status, String targetNodeId, String label) {
+        JsonNode target = null;
+        for (JsonNode node : agent.nodes()) {
+            if (text(node, "nodeId").equals(targetNodeId)) {
+                target = node;
+                break;
+            }
+        }
+        if (target == null) {
+            throw BusinessException.notFound("目标设备不存在或不在当前网络内");
+        }
+        if (text(status, "nodeId").equals(targetNodeId)) {
+            throw BusinessException.badRequest("不能向本机发送" + label);
+        }
+        return target;
+    }
+
+    private OutgoingView deliver(NetworkAccount account, JsonNode target, String transferId, String kind,
+                                 Map<String, Object> manifest, int itemCount, List<String> titles,
+                                 String note, long totalBytes) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("transferId", transferId);
+        payload.put("targetNodeId", text(target, "nodeId"));
+        payload.put("actorUid", account.getNetworkUid());
+        payload.put("manifest", manifest);
+        payload.put("blobs", List.of());
+
+        Instant now = Instant.now();
+        NetworkOutgoing outgoing = new NetworkOutgoing();
+        outgoing.setTransferId(transferId);
+        outgoing.setPackageKind(kind);
+        outgoing.setTargetNodeId(text(target, "nodeId"));
+        outgoing.setTargetNodeCode(text(target, "nodeCode"));
+        outgoing.setTargetNodeName(text(target, "nodeName"));
+        outgoing.setActorUid(account.getNetworkUid());
+        outgoing.setActorHandle(account.getHandle());
+        outgoing.setProductCount(itemCount);
+        outgoing.setProductTitles(clamp(String.join("、", titles), 4000));
+        outgoing.setNote(clamp(note, 500));
+        outgoing.setStatus("SENDING");
+        outgoing.setCreatedAt(now);
+        outgoing.setUpdatedAt(now);
+        outgoing = outgoingRepository.saveAndFlush(outgoing);
+        try {
+            JsonNode receipt = agent.sendTransfer(payload);
+            outgoing.setStatus("DELIVERED");
+            outgoing.setManifestHash(clamp(text(receipt, "manifestHash"), 128));
+            outgoing.setUpdatedAt(Instant.now());
+            outgoing = outgoingRepository.saveAndFlush(outgoing);
+            writeAudit(account.getNetworkUid(), account.getHandle(), "transfer_sent", transferId,
+                    "target=" + outgoing.getTargetNodeCode() + ", kind=" + kind + ", items=" + itemCount
+                            + ", bytes=" + totalBytes);
+        } catch (BusinessException ex) {
+            outgoing.setStatus("FAILED");
+            outgoing.setLastError(clamp(ex.getMessage(), 1000));
+            outgoing.setUpdatedAt(Instant.now());
+            outgoingRepository.saveAndFlush(outgoing);
+            writeAudit(account.getNetworkUid(), account.getHandle(), "transfer_failed", transferId,
+                    "target=" + outgoing.getTargetNodeCode() + ", kind=" + kind + ", error="
+                            + clamp(ex.getMessage(), 500));
+            throw ex;
+        }
+        return toOutgoingView(outgoing);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    /** Canonical content hash of a manifest item without its contentHash field. */
+    String contentHashOf(Map<String, Object> item) {
+        return sha256(writeJson(normalizeNumbers(mapper.valueToTree(item))));
+    }
+
+    /**
      * Imports a verified inbox package as new local DRAFT products. All-or-nothing within
      * one transaction; the package is acknowledged only after every item succeeded.
      */
     @Transactional
-    public ImportResult importPackage(UserPrincipal actor, String transferId) {
+    public PackageImportResult importPackage(UserPrincipal actor, String transferId) {
         requireEnabled();
         NetworkAccount account = requireAccount(actor);
         JsonNode pkg = findInbox(transferId);
+        String kind = packageKind(pkg.path("manifest"));
+        if (!canUseKind(actor, kind)) {
+            throw BusinessException.forbidden("当前账号无权导入该类型的收件包");
+        }
+        return switch (kind) {
+            case "PRODUCT" -> productResult(importProducts(actor, account, transferId, pkg));
+            case "SHOP" -> importShops(actor, account, transferId, pkg);
+            case "MEMBER" -> importMembers(actor, account, transferId, pkg);
+            default -> throw BusinessException.badRequest("不支持的收件包类型：" + kind);
+        };
+    }
+
+    private static PackageImportResult productResult(ImportResult result) {
+        List<String> refs = new ArrayList<>();
+        for (Long id : result.importedProductIds()) {
+            refs.add(String.valueOf(id));
+        }
+        return new PackageImportResult(result.transferId(), "PRODUCT", refs, result.importedTitles(),
+                result.skipped(), result.acknowledged());
+    }
+
+    private ImportResult importProducts(UserPrincipal actor, NetworkAccount account, String transferId, JsonNode pkg) {
         JsonNode manifest = pkg.path("manifest");
         JsonNode items = manifest.path("items");
         if (!items.isArray() || items.isEmpty()) {
@@ -374,11 +657,165 @@ public class NetworkTransferService {
         return new ImportResult(transferId, importedIds, importedTitles, skipped, true);
     }
 
+    private PackageImportResult importShops(UserPrincipal actor, NetworkAccount account, String transferId, JsonNode pkg) {
+        requirePermission(actor, "shop:write", "当前账号没有导入店铺的权限（shop:write）");
+        JsonNode manifest = pkg.path("manifest");
+        JsonNode items = manifest.path("items");
+        if (!items.isArray() || items.isEmpty()) {
+            throw BusinessException.badRequest("收件包中没有可导入的店铺");
+        }
+        String senderNodeId = text(manifest, "senderNodeId");
+        List<String> importedRefs = new ArrayList<>();
+        List<String> importedTitles = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        for (JsonNode item : items) {
+            String shopKey = text(item, "shopKey");
+            String name = text(item, "name").trim();
+            if (shopKey.isBlank()) {
+                throw BusinessException.badRequest("传输清单缺少店铺标识");
+            }
+            if (name.isBlank()) {
+                throw BusinessException.badRequest("传输清单缺少店铺名称");
+            }
+            if (shopImportRepository.findByTransferIdAndShopKey(transferId, shopKey).isPresent()) {
+                skipped.add(name + "（此前已导入）");
+                continue;
+            }
+            verifyItemHash(item);
+            PlatformType platform;
+            try {
+                platform = PlatformType.valueOf(text(item, "platform").toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ex) {
+                throw BusinessException.badRequest("店铺《" + name + "》的平台类型无效");
+            }
+            String platformShopId = blankToNull(text(item, "platformShopId"));
+            if (platformShopId != null && shopRepository.findByPlatformAndPlatformShopId(platform, platformShopId).isPresent()) {
+                platformShopId = null;
+                skipped.add(name + "（平台店铺 ID 已被本机其他店铺占用，未绑定）");
+            }
+            String remark = blankToNull(text(item, "remark"));
+            ShopRequest request = new ShopRequest(name, platform, platformShopId, null, remark);
+            Set<ConstraintViolation<ShopRequest>> violations = validator.validate(request);
+            if (!violations.isEmpty()) {
+                ConstraintViolation<ShopRequest> first = violations.stream()
+                        .min(Comparator.comparing(v -> v.getPropertyPath().toString())).orElseThrow();
+                throw BusinessException.badRequest("店铺《" + name + "》字段校验失败：" + first.getMessage());
+            }
+            ShopResponse created = shopService.create(actor, request);
+            NetworkShopImport record = new NetworkShopImport();
+            record.setTransferId(transferId);
+            record.setShopKey(shopKey);
+            record.setOriginNodeId(clamp(senderNodeId, 64));
+            record.setContentHash(clamp(text(item, "contentHash"), 100));
+            record.setLocalShopId(created.id());
+            record.setImportedBy(clamp(account.getHandle(), 128));
+            record.setImportedAt(Instant.now());
+            shopImportRepository.save(record);
+            importedRefs.add(shopKey);
+            importedTitles.add(created.name());
+        }
+        agent.ackInbox(transferId);
+        writeAudit(account.getNetworkUid(), account.getHandle(), "inbox_imported", transferId,
+                "sender=" + text(manifest, "senderNodeCode") + ", kind=SHOP, imported=" + importedRefs.size()
+                        + ", skipped=" + skipped.size());
+        return new PackageImportResult(transferId, "SHOP", importedRefs, importedTitles, skipped, true);
+    }
+
+    /**
+     * Imports shared member cards as read-only directory references. Nothing here creates
+     * a login account, assigns a role, or joins the receiving organisation.
+     */
+    private PackageImportResult importMembers(UserPrincipal actor, NetworkAccount account, String transferId,
+                                              JsonNode pkg) {
+        requirePermission(actor, "user:read", "当前账号没有导入成员信息的权限（user:read）");
+        JsonNode manifest = pkg.path("manifest");
+        JsonNode items = manifest.path("items");
+        if (!items.isArray() || items.isEmpty()) {
+            throw BusinessException.badRequest("收件包中没有可导入的成员信息");
+        }
+        String senderNodeId = text(manifest, "senderNodeId");
+        String senderNodeName = text(manifest, "senderNodeName");
+        List<String> importedRefs = new ArrayList<>();
+        List<String> importedTitles = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        for (JsonNode item : items) {
+            String memberKey = text(item, "memberKey");
+            String handleRaw = text(item, "handle").trim();
+            String displayNameRaw = text(item, "displayName").trim();
+            if (memberKey.isBlank()) {
+                throw BusinessException.badRequest("传输清单缺少成员标识");
+            }
+            if (handleRaw.isBlank()) {
+                throw BusinessException.badRequest("传输清单缺少成员账号名");
+            }
+            if (displayNameRaw.isBlank()) {
+                throw BusinessException.badRequest("传输清单缺少成员显示名称");
+            }
+            String displayName = clamp(displayNameRaw, 120);
+            if (sharedMemberRepository.findByTransferIdAndMemberKey(transferId, memberKey).isPresent()) {
+                skipped.add(displayName + "（此前已导入）");
+                continue;
+            }
+            verifyItemHash(item);
+            NetworkSharedMember record = new NetworkSharedMember();
+            record.setTransferId(transferId);
+            record.setMemberKey(memberKey);
+            record.setHandle(clamp(handleRaw, 128));
+            record.setDisplayName(displayName);
+            record.setRole(safeLabel(text(item, "role"), 32));
+            record.setHomeNodeCode(clamp(blankToNull(text(item, "homeNodeCode")), 32));
+            record.setHomeNodeName(clamp(blankToNull(text(item, "homeNodeName")), 120));
+            record.setOrgName(clamp(blankToNull(text(item, "orgName")), 120));
+            record.setParentHandle(clamp(blankToNull(text(item, "parentHandle")), 128));
+            record.setStatus(safeLabel(text(item, "status"), 16));
+            record.setOriginNodeId(clamp(senderNodeId, 64));
+            record.setOriginNodeName(clamp(senderNodeName, 120));
+            record.setSharedBy(clamp(blankToNull(text(manifest, "senderHandle")), 128));
+            record.setImportedBy(clamp(account.getHandle(), 128));
+            record.setImportedAt(Instant.now());
+            record.setContentHash(clamp(text(item, "contentHash"), 100));
+            sharedMemberRepository.save(record);
+            importedRefs.add(memberKey);
+            importedTitles.add(displayName);
+        }
+        agent.ackInbox(transferId);
+        writeAudit(account.getNetworkUid(), account.getHandle(), "inbox_imported", transferId,
+                "sender=" + text(manifest, "senderNodeCode") + ", kind=MEMBER, imported=" + importedRefs.size()
+                        + ", skipped=" + skipped.size());
+        return new PackageImportResult(transferId, "MEMBER", importedRefs, importedTitles, skipped, true);
+    }
+
+    /** Upper-case role/status labels only; anything unusual is dropped instead of trusted. */
+    private static String safeLabel(String value, int max) {
+        String trimmed = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+        return trimmed.matches("^[A-Z][A-Z0-9_]{0," + Math.max(0, max - 1) + "}$") ? trimmed : null;
+    }
+
+    /** Resolves the package kind from the manifest; unknown declared kinds stay UNKNOWN. */
+    static String packageKind(JsonNode manifest) {
+        String declared = textOrNull(manifest, "packageKind");
+        if (declared != null) {
+            String kind = declared.toUpperCase(Locale.ROOT);
+            return Set.of("PRODUCT", "SHOP", "MEMBER").contains(kind) ? kind : "UNKNOWN";
+        }
+        String format = text(manifest, "manifestFormat");
+        if ("pw-shop-bundle".equals(format)) {
+            return "SHOP";
+        }
+        if ("pw-member-bundle".equals(format)) {
+            return "MEMBER";
+        }
+        return "PRODUCT";
+    }
+
     @Transactional
     public RejectResult reject(UserPrincipal actor, String transferId) {
         requireEnabled();
         NetworkAccount account = requireAccount(actor);
-        findInbox(transferId);
+        JsonNode pkg = findInbox(transferId);
+        if (!canUseKind(actor, packageKind(pkg.path("manifest")))) {
+            throw BusinessException.forbidden("当前账号无权处理该类型的收件包");
+        }
         agent.ackInbox(transferId);
         writeAudit(account.getNetworkUid(), account.getHandle(), "inbox_rejected", transferId, "");
         return new RejectResult(transferId, true);
@@ -456,18 +893,18 @@ public class NetworkTransferService {
     private void verifyItemHash(JsonNode item) {
         String expected = text(item, "contentHash");
         if (!expected.matches(HASH_PATTERN)) {
-            throw BusinessException.badRequest("商品清单缺少内容哈希");
+            throw BusinessException.badRequest("清单缺少内容哈希");
         }
         ObjectNode copy = item.deepCopy();
         copy.remove("contentHash");
         try {
             if (!sha256(writeJson(normalizeNumbers(copy))).equals(expected)) {
-                throw BusinessException.badRequest("商品内容哈希校验失败，清单可能被修改");
+                throw BusinessException.badRequest("清单内容哈希校验失败，清单可能被修改");
             }
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw BusinessException.badRequest("无法校验商品内容哈希");
+            throw BusinessException.badRequest("无法校验清单内容哈希");
         }
     }
 
@@ -655,37 +1092,69 @@ public class NetworkTransferService {
     private OutgoingView toOutgoingView(NetworkOutgoing row) {
         List<String> titles = row.getProductTitles() == null || row.getProductTitles().isBlank()
                 ? List.of() : List.of(row.getProductTitles().split("、"));
-        return new OutgoingView(row.getTransferId(), row.getTargetNodeId(), row.getTargetNodeCode(),
+        return new OutgoingView(row.getTransferId(), row.getPackageKind() == null ? "PRODUCT" : row.getPackageKind(),
+                row.getTargetNodeId(), row.getTargetNodeCode(),
                 row.getTargetNodeName(), row.getActorHandle(), row.getProductCount(), titles, row.getNote(),
                 row.getStatus(), row.getLastError(), row.getManifestHash(), row.getCreatedAt(), row.getUpdatedAt());
     }
 
     private InboxView toInboxView(JsonNode pkg) {
         JsonNode manifest = pkg.path("manifest");
+        String kind = packageKind(manifest);
         List<InboxProductView> products = new ArrayList<>();
+        List<InboxShopView> shops = new ArrayList<>();
+        List<InboxMemberView> members = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         long totalBytes = 0;
         for (JsonNode media : manifest.path("media")) {
             totalBytes += Math.max(0, media.path("size").asLong(0));
         }
-        if (!"pw-product-bundle".equals(text(manifest, "manifestFormat"))) {
+        String expectedFormat = switch (kind) {
+            case "SHOP" -> "pw-shop-bundle";
+            case "MEMBER" -> "pw-member-bundle";
+            default -> "pw-product-bundle";
+        };
+        if (!expectedFormat.equals(text(manifest, "manifestFormat"))) {
             warnings.add("清单格式标识不存在，将按当前已知字段尽量解析；请发送前确认两端版本一致。");
         }
-        for (JsonNode item : manifest.path("items")) {
-            int mediaCount = 0;
-            if (textOrNull(item, "mainImageUrl") != null) mediaCount++;
-            if (textOrNull(item, "promoVideoUrl") != null) mediaCount++;
-            mediaCount += item.path("images").size();
-            products.add(new InboxProductView(text(item, "productUid"), text(item, "productNo"),
-                    text(item, "title"), text(item, "listingTitle"), text(item, "categoryName"),
-                    text(item, "brand"), item.path("skus").size(), mediaCount, text(item, "status")));
+        if ("UNKNOWN".equals(kind)) {
+            warnings.add("收件包类型不受当前版本支持，无法导入。");
         }
-        boolean alreadyImported = importRepository.findByTransferId(text(pkg, "transferId")).size() > 0;
+        boolean alreadyImported;
+        if ("SHOP".equals(kind)) {
+            for (JsonNode item : manifest.path("items")) {
+                shops.add(new InboxShopView(text(item, "shopKey"), text(item, "name"), text(item, "platform"),
+                        text(item, "platformShopId"), text(item, "status"), text(item, "remark"),
+                        text(item, "ownerDisplayName"), text(item, "orgName")));
+            }
+            alreadyImported = !shopImportRepository.findByTransferId(text(pkg, "transferId")).isEmpty();
+        } else if ("MEMBER".equals(kind)) {
+            for (JsonNode item : manifest.path("items")) {
+                members.add(new InboxMemberView(text(item, "memberKey"), text(item, "handle"),
+                        text(item, "displayName"), text(item, "role"), text(item, "homeNodeCode"),
+                        text(item, "homeNodeName"), text(item, "orgName"), text(item, "parentHandle"),
+                        text(item, "status")));
+            }
+            alreadyImported = !sharedMemberRepository
+                    .findByTransferIdOrderByImportedAtDesc(text(pkg, "transferId")).isEmpty();
+        } else {
+            for (JsonNode item : manifest.path("items")) {
+                int mediaCount = 0;
+                if (textOrNull(item, "mainImageUrl") != null) mediaCount++;
+                if (textOrNull(item, "promoVideoUrl") != null) mediaCount++;
+                mediaCount += item.path("images").size();
+                products.add(new InboxProductView(text(item, "productUid"), text(item, "productNo"),
+                        text(item, "title"), text(item, "listingTitle"), text(item, "categoryName"),
+                        text(item, "brand"), item.path("skus").size(), mediaCount, text(item, "status")));
+            }
+            alreadyImported = importRepository.findByTransferId(text(pkg, "transferId")).size() > 0;
+        }
         String state = alreadyImported ? "IMPORTED" : "PENDING";
-        return new InboxView(text(pkg, "transferId"), text(pkg, "manifestHash"),
+        return new InboxView(text(pkg, "transferId"), text(pkg, "manifestHash"), kind,
                 text(manifest, "senderNodeId"), text(manifest, "senderNodeCode"), text(manifest, "senderNodeName"),
                 text(manifest, "senderHandle"), text(manifest, "note"), manifest.path("createdAt").asLong(0),
-                pkg.path("receivedAt").asLong(0), products.size(), totalBytes, products, warnings);
+                pkg.path("receivedAt").asLong(0), products.size() + shops.size() + members.size(), totalBytes,
+                products, shops, members, warnings);
     }
 
     private NetworkAccount requireAccount(UserPrincipal actor) {

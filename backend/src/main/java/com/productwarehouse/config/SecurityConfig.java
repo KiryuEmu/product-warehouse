@@ -56,6 +56,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/media/files/**", "/api/media/demo/**", "/api/goods/files/**").permitAll()
                         .requestMatchers("/api/auth/login", "/actuator/health", "/actuator/info",
                                 "/api/network/status", "/api/network/directory", "/api/network/setup/**",
+                                // LAN discovery: only reachable before this node is initialized, or by an
+                                // authenticated network admin afterwards (enforced in NetworkService).
+                                "/api/network/discovery", "/api/network/discovery/**",
                                 "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex

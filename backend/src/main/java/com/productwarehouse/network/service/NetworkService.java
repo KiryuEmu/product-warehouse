@@ -15,7 +15,11 @@ import com.productwarehouse.identity.service.UserAccountService;
 import com.productwarehouse.identity.service.UserService;
 import com.productwarehouse.network.agent.AgentControlClient;
 import com.productwarehouse.network.api.NetworkDtos.AuditView;
+import com.productwarehouse.network.api.NetworkDtos.AssociationView;
 import com.productwarehouse.network.api.NetworkDtos.DirectoryUser;
+import com.productwarehouse.network.api.NetworkDtos.DiscoveryJoinRequest;
+import com.productwarehouse.network.api.NetworkDtos.DiscoveryPeerView;
+import com.productwarehouse.network.api.NetworkDtos.DiscoveryView;
 import com.productwarehouse.network.api.NetworkDtos.InitRequest;
 import com.productwarehouse.network.api.NetworkDtos.InviteRequest;
 import com.productwarehouse.network.api.NetworkDtos.InviteResponse;
@@ -150,6 +154,108 @@ public class NetworkService {
                 text(invite, "inviteId"), "ttlSeconds=" + ttl);
         return new InviteResponse(text(invite, "inviteId"), text(invite, "code"),
                 invite.path("expiresAt").asLong(), invite.path("createdAt").asLong(), ttl);
+    }
+
+    // ------------------------------------------------------------------ LAN discovery
+
+    /** Discovery state; visible during first-run setup and to signed-in users afterwards. */
+    public DiscoveryView discovery(UserPrincipal actor) {
+        requireEnabled();
+        JsonNode status = agent.status();
+        if (status.path("initialized").asBoolean(false) && actor == null) {
+            throw BusinessException.unauthorized("请先登录后再查看局域网设备发现列表");
+        }
+        return toDiscovery(agent.discovery());
+    }
+
+    public DiscoveryView setDiscoveryEnabled(UserPrincipal actor, boolean enabled) {
+        requireEnabled();
+        requireSetupOrAdmin(actor);
+        DiscoveryView view = toDiscovery(agent.setDiscoveryEnabled(enabled));
+        NetworkAccount account = actor == null ? null : accountRepository.findByLocalUserId(actor.id()).orElse(null);
+        writeAudit(account == null ? null : account.getNetworkUid(),
+                account == null ? (actor == null ? "" : actor.username()) : account.getHandle(),
+                enabled ? "discovery_enabled" : "discovery_disabled", "udp:" + view.port(), "");
+        return view;
+    }
+
+    public DiscoveryView scanDiscovery(UserPrincipal actor) {
+        requireEnabled();
+        requireSetupOrAdmin(actor);
+        return toDiscovery(agent.scanDiscovery());
+    }
+
+    public PublicStatus joinDiscovered(DiscoveryJoinRequest request) {
+        requireEnabled();
+        JsonNode before = agent.status();
+        if (before.path("initialized").asBoolean(false)) {
+            throw BusinessException.conflict("本机已经加入网络，不能重复加入");
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("nodeId", request.nodeId().trim());
+        payload.put("inviteCode", request.inviteCode().trim());
+        payload.put("nodeName", request.nodeName().trim());
+        JsonNode after = agent.joinDiscovered(payload);
+        try {
+            agent.sync();
+        } catch (BusinessException ex) {
+            log.warn("Joined discovered network but initial directory pull failed: {}", ex.getMessage());
+        }
+        projection.sync(agent.accounts(), agent.nodes());
+        writeAudit(null, "", "network_joined_via_discovery", text(after, "nodeCode"),
+                "network=" + text(after, "networkName") + ", via=" + request.nodeId().trim());
+        return toStatus(after);
+    }
+
+    public DiscoveryView associateDiscovered(UserPrincipal actor, String nodeId) {
+        requireEnabled();
+        requireInitialized(agent.status());
+        requireAdmin(actor);
+        NetworkAccount account = requireAccount(actor);
+        String target = nodeId == null ? "" : nodeId.trim();
+        DiscoveryView view = toDiscovery(agent.associateDiscovered(target));
+        writeAudit(account.getNetworkUid(), account.getHandle(), "peer_associated", target,
+                "address=" + view.peers().stream().filter(p -> p.nodeId().equals(target))
+                        .map(DiscoveryPeerView::advertiseUrl).findFirst().orElse(""));
+        return view;
+    }
+
+    public List<AssociationView> associations(UserPrincipal actor) {
+        requireEnabled();
+        requireInitialized(agent.status());
+        if (actor == null) {
+            throw BusinessException.unauthorized("请先登录后再查看已关联设备");
+        }
+        List<AssociationView> result = new ArrayList<>();
+        for (JsonNode row : agent.associations()) {
+            result.add(new AssociationView(text(row, "nodeId"), text(row, "nodeCode"), text(row, "nodeName"),
+                    text(row, "advertiseUrl"), text(row, "certificateFingerprint"),
+                    text(row, "networkFingerprint"), row.path("associatedAt").asLong(0)));
+        }
+        return result;
+    }
+
+    private DiscoveryView toDiscovery(JsonNode json) {
+        List<DiscoveryPeerView> peers = new ArrayList<>();
+        for (JsonNode p : json.path("peers")) {
+            peers.add(new DiscoveryPeerView(text(p, "nodeId"), text(p, "nodeCode"), text(p, "nodeName"),
+                    text(p, "role"), text(p, "networkId"), text(p, "networkName"),
+                    text(p, "networkFingerprint"), text(p, "rootUrl"), text(p, "advertiseUrl"),
+                    text(p, "certificateFingerprint"), text(p, "protocolVersion"), text(p, "address"),
+                    p.path("port").asInt(0), p.path("lastSeen").asLong(0), p.path("expiresAt").asLong(0),
+                    text(p, "status")));
+        }
+        return new DiscoveryView(json.path("supported").asBoolean(true), json.path("enabled").asBoolean(false),
+                json.path("port").asInt(0), json.path("running").asBoolean(false),
+                json.path("ttlSeconds").asInt(20), json.path("scanIntervalSeconds").asInt(5), peers);
+    }
+
+    private void requireSetupOrAdmin(UserPrincipal actor) {
+        JsonNode status = agent.status();
+        if (!status.path("initialized").asBoolean(false)) {
+            return;
+        }
+        requireAdmin(actor);
     }
 
     public List<NodeView> nodes(UserPrincipal actor) {
@@ -324,7 +430,7 @@ public class NetworkService {
     }
 
     private void requireAdmin(UserPrincipal actor) {
-        if (actor.roles() == null || !actor.roles().contains("ADMIN")) {
+        if (actor == null || actor.roles() == null || !actor.roles().contains("ADMIN")) {
             throw BusinessException.forbidden("仅网络管理员可执行此操作");
         }
     }

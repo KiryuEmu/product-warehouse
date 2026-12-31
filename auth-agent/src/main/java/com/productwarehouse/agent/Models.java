@@ -99,6 +99,32 @@ public final class Models {
 
     public record InboxPackage(String transferId, JsonNode manifest, List<Blob> blobs, long receivedAt) {}
 
+    // ---------------------------------------------------------------- LAN discovery (non-secret metadata only)
+
+    /** A peer seen via the opt-in LAN UDP discovery beacon. Never contains credentials or account data. */
+    public record DiscoveryPeer(String nodeId, String nodeCode, String nodeName, String role, String networkId,
+                                String networkName, String networkFingerprint, String rootUrl, String advertiseUrl,
+                                String certificateFingerprint, String protocolVersion, String address, int port,
+                                long lastSeen, long expiresAt, String status, boolean self) {}
+
+    public record DiscoveryState(boolean supported, boolean enabled, int port, boolean running,
+                                 int ttlSeconds, int scanIntervalSeconds, List<DiscoveryPeer> peers) {}
+
+    public record DiscoveryConfigRequest(Boolean enabled) {}
+
+    public record DiscoveryJoinRequest(String nodeId, String inviteCode, String nodeName) {}
+
+    public record DiscoveryAssociateRequest(String nodeId) {}
+
+    /** mTLS-authenticated identity answer used to confirm a discovered beacon belongs to the trusted node. */
+    public record IdentityResponse(String protocolVersion, String networkId, String networkFingerprint,
+                                   String nodeId, String nodeCode, String nodeName, String role,
+                                   String advertiseUrl, String certificateFingerprint) {}
+
+    /** Persisted association between this node and a discovered, mTLS-verified node of the same network. */
+    public record AssociationRecord(String nodeId, String nodeCode, String nodeName, String advertiseUrl,
+                                    String certificateFingerprint, String networkFingerprint, long associatedAt) {}
+
     /** Mutable on-disk state. All access is serialized in AgentStore. */
     public static final class State {
         public String protocolVersion = PROTOCOL_VERSION;
@@ -120,6 +146,7 @@ public final class Models {
         public Map<String, VerifierRecord> verifiers = new LinkedHashMap<>();
         public List<InviteRecord> invites = new ArrayList<>();
         public List<String> revokedNodeIds = new ArrayList<>();
+        public List<AssociationRecord> associations = new ArrayList<>();
 
         public boolean isInitialized() { return initialized; }
     }

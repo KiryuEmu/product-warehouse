@@ -47,6 +47,7 @@ final class AgentServer {
 
     private final AgentStore store;
     private final AgentStore.AgentConfig config;
+    private final DiscoveryService discovery;
     private final Object lifecycle = new Object();
     private HttpServer controlServer;
     private HttpsServer peerServer;
@@ -57,6 +58,7 @@ final class AgentServer {
     AgentServer(AgentStore store) {
         this.store = store;
         this.config = store.config();
+        this.discovery = new DiscoveryService(store);
     }
 
     void start() throws IOException {
@@ -66,6 +68,7 @@ final class AgentServer {
         controlServer.setExecutor(controlPool);
         controlServer.start();
         ensurePeerStarted();
+        discovery.start();
     }
 
     private void ensurePeerStarted() throws IOException {
@@ -114,6 +117,7 @@ final class AgentServer {
     void stop() {
         if (!stopped.compareAndSet(false, true)) return;
         synchronized (lifecycle) {
+            discovery.stop();
             if (controlServer != null) controlServer.stop(0);
             if (peerServer != null) peerServer.stop(0);
             if (controlPool != null) controlPool.shutdownNow();
@@ -157,6 +161,35 @@ final class AgentServer {
             }
             if ("GET".equals(method) && "/control/directory".equals(path)) {
                 send(exchange, 200, store.directorySnapshot());
+                return;
+            }
+            if ("GET".equals(method) && "/control/discovery".equals(path)) {
+                send(exchange, 200, discovery.state());
+                return;
+            }
+            if ("POST".equals(method) && "/control/discovery/config".equals(path)) {
+                Models.DiscoveryConfigRequest request = body(exchange, Models.DiscoveryConfigRequest.class);
+                if (request.enabled() == null) throw AgentException.badRequest("缺少 enabled");
+                send(exchange, 200, discovery.setEnabled(request.enabled()));
+                return;
+            }
+            if ("POST".equals(method) && "/control/discovery/scan".equals(path)) {
+                send(exchange, 200, discovery.scanNow());
+                return;
+            }
+            if ("POST".equals(method) && "/control/discovery/join".equals(path)) {
+                Status status = discovery.joinDiscovered(body(exchange, Models.DiscoveryJoinRequest.class));
+                ensurePeerStarted();
+                send(exchange, 200, status);
+                return;
+            }
+            if ("POST".equals(method) && "/control/discovery/associate".equals(path)) {
+                Models.DiscoveryAssociateRequest request = body(exchange, Models.DiscoveryAssociateRequest.class);
+                send(exchange, 200, discovery.associate(request.nodeId()));
+                return;
+            }
+            if ("GET".equals(method) && "/control/associations".equals(path)) {
+                send(exchange, 200, discovery.associations());
                 return;
             }
             if ("POST".equals(method) && "/control/network/init".equals(path)) {
@@ -241,6 +274,10 @@ final class AgentServer {
                 return;
             }
             NodeInfo peer = requirePeer(exchange);
+            if ("GET".equals(method) && "/peer/v1/identity".equals(path)) {
+                send(exchange, 200, store.identity());
+                return;
+            }
             if ("GET".equals(method) && "/peer/v1/directory/snapshot".equals(path)) {
                 send(exchange, 200, store.directorySnapshot());
                 return;

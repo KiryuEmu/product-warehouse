@@ -66,6 +66,8 @@ export interface NetworkSyncResult {
 
 export interface NetworkOutgoing {
   transferId: string
+  /** PRODUCT | SHOP | MEMBER */
+  packageKind: string
   targetNodeId: string
   targetNodeCode: string
   targetNodeName: string
@@ -92,9 +94,38 @@ export interface NetworkInboxProduct {
   status: string
 }
 
+export interface NetworkInboxShop {
+  shopKey: string
+  name: string
+  platform: string
+  platformShopId: string | null
+  status: string | null
+  remark: string | null
+  ownerDisplayName: string | null
+  orgName: string | null
+}
+
+/**
+ * Read-only directory card received from another node. Importing it never creates a local
+ * account and never grants a role; it is only a reference for contacting the member.
+ */
+export interface NetworkInboxMember {
+  memberKey: string
+  handle: string
+  displayName: string
+  role: string | null
+  homeNodeCode: string | null
+  homeNodeName: string | null
+  orgName: string | null
+  parentHandle: string | null
+  status: string | null
+}
+
 export interface NetworkInboxItem {
   transferId: string
   manifestHash: string
+  /** PRODUCT | SHOP | MEMBER | UNKNOWN */
+  packageKind: string
   senderNodeId: string
   senderNodeCode: string
   senderNodeName: string
@@ -105,16 +136,23 @@ export interface NetworkInboxItem {
   productCount: number
   totalBytes: number
   products: NetworkInboxProduct[]
+  shops: NetworkInboxShop[]
+  members: NetworkInboxMember[]
   warnings: string[]
 }
 
-export interface NetworkImportResult {
+/** Result of importing any package kind; shares never contain passwords or account secrets. */
+export interface PackageImportResult {
   transferId: string
-  importedProductIds: number[]
+  packageKind: string
+  importedRefs: string[]
   importedTitles: string[]
   skipped: string[]
   acknowledged: boolean
 }
+
+/** Kept as an alias so older imports keep compiling. */
+export type NetworkImportResult = PackageImportResult
 
 export interface NetworkRejectResult {
   transferId: string
@@ -136,6 +174,64 @@ export interface NetworkSendPayload {
   note?: string
 }
 
+export interface ShopSendPayload {
+  shopIds: number[]
+  targetNodeId: string
+  note?: string
+}
+
+export interface MemberSendPayload {
+  memberIds: number[]
+  targetNodeId: string
+  note?: string
+}
+
+export interface DiscoveryPeer {
+  nodeId: string
+  nodeCode: string
+  nodeName: string
+  role: string
+  networkId: string
+  networkName: string
+  networkFingerprint: string
+  rootUrl: string
+  advertiseUrl: string
+  certificateFingerprint: string
+  protocolVersion: string
+  address: string
+  port: number
+  lastSeen: number
+  expiresAt: number
+  /** DISCOVERED | ASSOCIATED */
+  status: string
+}
+
+export interface DiscoveryView {
+  supported: boolean
+  enabled: boolean
+  port: number
+  running: boolean
+  ttlSeconds: number
+  scanIntervalSeconds: number
+  peers: DiscoveryPeer[]
+}
+
+export interface NetworkAssociation {
+  nodeId: string
+  nodeCode: string
+  nodeName: string
+  advertiseUrl: string
+  certificateFingerprint: string
+  networkFingerprint: string
+  associatedAt: number
+}
+
+export interface DiscoveryJoinPayload {
+  nodeId: string
+  inviteCode: string
+  nodeName: string
+}
+
 export const networkApi = {
   status: () => getData<NetworkStatus>('/network/status'),
   directory: () => getData<NetworkDirectoryUser[]>('/network/directory'),
@@ -146,6 +242,10 @@ export const networkApi = {
   sync: () => postData<NetworkSyncResult>('/network/sync'),
   audit: () => getData<NetworkAudit[]>('/network/audit'),
   send: (payload: NetworkSendPayload) => postData<NetworkOutgoing>('/network/transfers/send', payload),
+  sendShops: (payload: ShopSendPayload) =>
+    postData<NetworkOutgoing>('/network/transfers/send-shops', payload),
+  sendMembers: (payload: MemberSendPayload) =>
+    postData<NetworkOutgoing>('/network/transfers/send-members', payload),
   outgoing: () => getData<NetworkOutgoing[]>('/network/transfers/outgoing'),
   inbox: () => getData<NetworkInboxItem[]>('/network/inbox'),
   importPackage: (transferId: string) =>
@@ -156,4 +256,13 @@ export const networkApi = {
     postData<NetworkRejectResult>(
       `/network/inbox/${encodeURIComponent(transferId)}/reject`,
     ),
+  discovery: () => getData<DiscoveryView>('/network/discovery'),
+  setDiscovery: (enabled: boolean) =>
+    postData<DiscoveryView>('/network/discovery/config', { enabled }),
+  scanDiscovery: () => postData<DiscoveryView>('/network/discovery/scan'),
+  joinDiscovered: (payload: DiscoveryJoinPayload) =>
+    postData<NetworkStatus>('/network/discovery/join', payload),
+  associateDiscovered: (nodeId: string) =>
+    postData<DiscoveryView>('/network/discovery/associate', { nodeId }),
+  associations: () => getData<NetworkAssociation[]>('/network/associations'),
 }

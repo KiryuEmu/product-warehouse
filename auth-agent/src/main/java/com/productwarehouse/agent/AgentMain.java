@@ -33,14 +33,26 @@ public final class AgentMain {
         long maxTransfer = Long.parseLong(firstNonBlank(options.get("max-transfer-bytes"),
                 System.getenv("PW_AGENT_MAX_TRANSFER_BYTES"), String.valueOf(25L * 1024 * 1024)));
         if (maxTransfer < 1024 || maxTransfer > 200L * 1024 * 1024) throw new IllegalArgumentException("max-transfer-bytes 必须在 1KB 到 200MB 之间");
+        boolean discoveryEnabled = parseBoolean(firstNonBlank(options.get("discovery-enabled"),
+                System.getenv("PW_AGENT_DISCOVERY_ENABLED"), "false"), "discovery-enabled");
+        int discoveryPort = parsePort(firstNonBlank(options.get("discovery-port"),
+                System.getenv("PW_AGENT_DISCOVERY_PORT"), String.valueOf(DiscoveryService.DEFAULT_PORT)), "discovery-port");
+        if (discoveryPort == peerPort || discoveryPort == controlPort) {
+            throw new IllegalArgumentException("discovery-port 不能与 peer-port 或 control-port 相同");
+        }
+        String discoveryTargetsRaw = firstNonBlank(options.get("discovery-targets"), System.getenv("PW_AGENT_DISCOVERY_TARGETS"));
+        java.util.List<String> discoveryTargets = discoveryTargetsRaw == null ? java.util.List.of()
+                : java.util.Arrays.stream(discoveryTargetsRaw.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
 
-        AgentStore.AgentConfig config = new AgentStore.AgentConfig(dataDir, advertise, peerPort, controlPort, token, maxTransfer);
+        AgentStore.AgentConfig config = new AgentStore.AgentConfig(dataDir, advertise, peerPort, controlPort, token,
+                maxTransfer, discoveryEnabled, discoveryPort, discoveryTargets);
         AgentStore store = new AgentStore(config);
         AgentServer server = new AgentServer(store);
         server.start();
         Runtime.getRuntime().addShutdownHook(new Thread(server::stop, "pw-agent-shutdown"));
         System.out.println("pw-auth-agent started: control=http://127.0.0.1:" + controlPort
-                + " peer=" + advertise + " dataDir=" + dataDir + " initialized=" + store.status().initialized());
+                + " peer=" + advertise + " dataDir=" + dataDir + " initialized=" + store.status().initialized()
+                + " discovery=" + (discoveryEnabled ? "udp/" + discoveryPort : "off"));
         System.out.flush();
         new CountDownLatch(1).await();
     }
@@ -49,6 +61,12 @@ public final class AgentMain {
         int port = Integer.parseInt(value);
         if (port < 1 || port > 65535) throw new IllegalArgumentException(name + " 无效");
         return port;
+    }
+
+    private static boolean parseBoolean(String value, String name) {
+        if ("true".equalsIgnoreCase(value) || "1".equals(value) || "yes".equalsIgnoreCase(value)) return true;
+        if ("false".equalsIgnoreCase(value) || "0".equals(value) || "no".equalsIgnoreCase(value)) return false;
+        throw new IllegalArgumentException(name + " 必须是 true 或 false");
     }
 
     private static String firstNonBlank(String... values) {
