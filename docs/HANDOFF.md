@@ -1,6 +1,12 @@
-# 产品仓库管理系统 — 对话交接摘要（2026-12-31，v0.23.0；工作副本 E:\DSH WorkState\Management Syetem）
+# 产品仓库管理系统 — 对话交接摘要（2026-12-31，v0.24.0；工作副本 E:\DSH WorkState\Management Syetem）
 
-> **2026-12-31 v0.23.0 数据库自动配置与端口自动选择（当前，仅本地未推送）**：用户要求“数据库自动配置、端口自动选择功能完善”。源码与安装版启动器共用 `scripts/runtime-config.ps1`（安装 stage 中随 `scripts/` 分发）；`scripts/one-click-start.ps1` 以 `POSTGRES_PORT`、`REDIS_PORT`、`SERVER_PORT`、`DEV_FRONTEND_PORT` 为四角色首选键，`installer/runtime/one-click-start.ps1` 用 `FRONTEND_PORT` 而不是 `DEV_FRONTEND_PORT`（源码 `.env` 中残留的 `FRONTEND_PORT=8088` 与动态源码端口无关）。启动时检测占用/无效/角色重复/自有 Docker 发布端口；空闲或属于本项目的 PG/Redis 端口复用，不重建容器/卷，占用时向后选空闲端口，避免抢占其他角色所需端口；原子改写 `.env`（保留注释、其他键、密钥）。同步本机 `DB_URL`（外部主机不改）、`APP_CORS_ALLOWED_ORIGINS`（保留外部来源）、`VITE_PROXY_TARGET`；日志 `Runtime configuration updated: PostgreSQL x->y, Redis x->y, backend x->y, frontend x->y...`。
+> **2026-12-31 v0.24.0 首次安装自动准备修复与 Docker Desktop CLI 自动配置（当前，仅本地未推送）**：用户反馈（m03669/m03670）Windows 安装 v0.23.0 后显示“程序文件已安装，但运行环境准备未完成（退出码1）”，要求自动完成环境配置并设置 Desktop CLI；未拿到该目标机 `logs\setup-runtime.log`，不宣称已远程修复/实测该机。修复：`installer/runtime/setup-runtime.ps1` 遇到启用功能/WSL 安装后需要重启时保存续接进度并返回 `3010`，不再误报1；向导明确提示，重启后双击桌面「产品仓库」或重跑向导继续；`scripts/runtime-config.ps1` 与 `setup-runtime.ps1` 自动发现 per-user/all-users/自定义 Desktop 的 `docker.exe` 与 CLI 插件，尊重 `DOCKER_CLI_PATH`/`DOCKER_CLI_PLUGINS_EXTRA_DIRS`，写当前用户 PATH并接入当前进程；已装 Desktop 但 CLI 缺失时接受许可后修复，不覆盖已有健康自定义引擎。`scripts/one-click-start.ps1`、`installer/runtime/one-click-start.ps1` 均保持 UTF-8 BOM并接线续接/CLI；另新增 `scripts/test-runtime-docker-config.ps1`。业务/API64/迁移V1–V9未改；版本 poms、application.yml、package.json、LoginView/MainLayout/SetupView 统一0.24.0。
+>
+> **v0.24.0 验证与交付**：后端全量**92 tests/26类，0失败/错误/跳过，BUILD SUCCESS 52.771s**（低内存主机初次fork OOM，约束Maven/fork堆后通过）；JAR `backend\target\product-warehouse-backend-0.24.0.jar` **69,293,839B，SHA-256 `e03463d7a74aeb9e2d4dff7325e134fd7b8fd5a8308a61d22f6c65030a787610`**。前端1759 modules/built8.20s exit0。脚本测试**runtime-config65 assertions、runtime-setup27、docker-config13**全exit0；主机`-CheckOnly`仍识别健康自定义引擎。`dist\installer\ProductWarehouse-Setup-0.24.0.exe` **118,812,645B，SHA-256 `ee3bd83cc17a7880cb29397e321b6f83aa28ecd6d02701ec4cd7150d6018c8ec`**；manifest version0.24.0/stagedPayloadBytes226,481,525/builtAtUtc `2026-12-31T08:48:54.2409431Z`；7z解包221文件，关键脚本/README/JAR与源哈希相同，frontend30文件一致且编译JS仅v0.24.0标记。已用短路径副本标准NSIS `/S /D=E:\ProductWarehouse` 覆盖本地v0.23.0 exit0约20.5s；安装阶段新准备日志 Plan Ready/actions none/Host runtime ready，HKCU Version0.24.0 HostRuntimeReady1 PendingRestart0 PreparedVersion0.24.0；`.env` hash仍 `b070ec35c0642095cf72e10eb2a8f1d04057966ab34fd287050fd7aff461a2d8`，PG/Redis健康且卷保留。从安装根官方 `ProductWarehouse.exe` 启动：`16:50:44 READY v0.24.0: http://127.0.0.1:5173/ (backend 11484, frontend 19404)`，自带JRE/Node，health200 UP、info app.version0.24.0、前端200；安装版当前本地运行。证据 `logs\verification\backend-v024-test.log`、`backend-v024-package.log`、`frontend-v024-build.log`、`v024-test-runtime-*.log`、安装根同日志。
+>
+> **v0.24.0 边界/文档/Git**：本机已有健康WSL+Docker，实测已就绪宿主安装/CLI集成/启动；全新机UAC、DISM、WSL或Desktop下载安装、真实重启续接只做自动测试，未实机。用户机仍失败先看安装根 `logs\setup-runtime.log`，管理员 PowerShell `scripts\setup-runtime.ps1 -CheckOnly`，勿先删 `.env`/数据卷。三份说明 `docs\USER_GUIDE.md`/根`使用说明.md`/`dist\installer\产品仓库管理系统使用说明.md` 同步 **28,755B SHA-256 `1cc7fb7508a6ddbbae32fc093fa46cae6f6e9ad5614e330d957eaf2001715100`**；README、VERIFICATION、INSTALLER、PRODUCT_SUMMARY、GITHUB_RELEASES 顶部与本文已更新。**仅本地提交，未push/未建Release**；`installer/build`已清理/无stage，`logs\verification\v024-payload-extract`临时解包目录已清理。`E:\ProductWarehouse`现为本地安装版v0.24.0运行中。
+>
+> **2026-12-31 v0.23.0 数据库自动配置与端口自动选择（历史记录，仅本地未推送；已并入 v0.24.0）**：用户要求“数据库自动配置、端口自动选择功能完善”。源码与安装版启动器共用 `scripts/runtime-config.ps1`（安装 stage 中随 `scripts/` 分发）；`scripts/one-click-start.ps1` 以 `POSTGRES_PORT`、`REDIS_PORT`、`SERVER_PORT`、`DEV_FRONTEND_PORT` 为四角色首选键，`installer/runtime/one-click-start.ps1` 用 `FRONTEND_PORT` 而不是 `DEV_FRONTEND_PORT`（源码 `.env` 中残留的 `FRONTEND_PORT=8088` 与动态源码端口无关）。启动时检测占用/无效/角色重复/自有 Docker 发布端口；空闲或属于本项目的 PG/Redis 端口复用，不重建容器/卷，占用时向后选空闲端口，避免抢占其他角色所需端口；原子改写 `.env`（保留注释、其他键、密钥）。同步本机 `DB_URL`（外部主机不改）、`APP_CORS_ALLOWED_ORIGINS`（保留外部来源）、`VITE_PROXY_TARGET`；日志 `Runtime configuration updated: PostgreSQL x->y, Redis x->y, backend x->y, frontend x->y...`。
 >
 > **首次数据库配置**：`Initialize-RuntimeEnvironmentFile -Path -TemplatePath` 仅当 `.env` 不存在时从模板创建，随机生成独立的 PostgreSQL/DB 密码（24字节hex，两处相同）、Redis 密码（24）、JWT 密钥（48）、微信凭据密钥（32），UTF-8 无 BOM 原子落盘；已有 `.env` 不轮换密钥。源码脚本 `Import-ProjectEnv` 已接线；安装版此前已有随机密钥初始化，现有配置保持不变。`.env` 不入 Git，不打印密钥。
 >
@@ -36,15 +42,15 @@
 
 请先按顺序读：
 1. E:\DSH WorkState\Management Syetem\docs\HANDOFF.md（本交接摘要）
-2. E:\DSH WorkState\Management Syetem\docs\VERIFICATION.md（当前 v0.23.0 验证）
+2. E:\DSH WorkState\Management Syetem\docs\VERIFICATION.md（当前 v0.24.0 验证）
 3. E:\DSH WorkState\Management Syetem\docs\USER_GUIDE.md（使用说明）
 4. E:\DSH WorkState\Management Syetem\docs\WECHAT_KUAISHOU_WINDOW_PLUGIN.md（插件说明）
 需要时再看 README.md、ARCHITECTURE.md §29、API_LIST.md §18。
 不要读旧的 VERIFICATION_v*.md 归档，除非需要追溯。
 
-当前版本 v0.23.0：数据库自动配置与端口自动选择；保留 v0.22.0 首次安装运行环境准备（虚拟化/WSL2/Docker Desktop 或复用健康引擎）、v0.21.1 无控制台启动器修复。
+当前版本 v0.24.0：修复首次安装需要重启时的退出码1误报并续接，自动配置 Docker Desktop CLI；保留 v0.23.0 数据库自动配置/端口自动选择、v0.22.0 首次安装运行环境准备、v0.21.1 无控制台启动器修复。
 业务基线与 v0.21.0 相同：单机默认仅 admin / 123456、登录页无快捷登录/预填、人员管理可编辑/重置密码/删除、旧演示账号已一次性归并。
-v0.23.0 后端 92 tests/26 类通过，前端 1759 modules 构建成功，配置脚本 65 断言通过；官方安装包已在 E:\ProductWarehouse 完成标准 NSIS 升级，实测旧安装占用 8080/5173 时自动切换 8081/5174 后恢复默认，健康 UP。
+v0.24.0 后端 92 tests/26 类通过，前端 1759 modules 构建成功，脚本测试 65+27+13 全通过；新安装包已在本机 E:\ProductWarehouse 就绪宿主上标准 NSIS 覆盖 exit0，启动日志 READY v0.24.0、health UP、info 0.24.0。全新机 UAC/DISM/WSL/Docker安装/真实重启续接仅自动测试验证，用户目标机需看 logs\setup-runtime.log。
 已安装版入口 http://127.0.0.1:5173/（后端 8080）；开发 Docker 栈 http://127.0.0.1:8088/。源码一键启动：E:\DSH WorkState\Management Syetem\一键启动.exe -NoBrowser -NoPause（首选端口冲突时读取日志实际地址）。
 构建/测试前先看 HANDOFF.md 的内存注意事项。先确认服务与文档状态，然后等我的下一步需求；不要重做已完成内容。
 ```

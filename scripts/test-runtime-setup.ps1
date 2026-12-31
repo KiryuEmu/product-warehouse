@@ -17,8 +17,11 @@ function New-TestState {
         [bool]$FeaturePlatform = $true,
         [bool]$WslReady = $true,
         [bool]$DockerDesktopInstalled = $false,
+        [bool]$DockerCliBelongsToDesktop = $false,
+        [string]$DockerDesktopPath = '',
         [string]$DockerCommand = '',
-        [bool]$IsAdministrator = $false
+        [bool]$IsAdministrator = $false,
+        [bool]$RestartPending = $false
     )
     [pscustomobject]@{
         isAdministrator = $IsAdministrator
@@ -33,14 +36,16 @@ function New-TestState {
         featuresReady = $FeatureQueryKnown -and $FeatureWsl -and $FeaturePlatform
         wslReady = $WslReady
         wslVersion = 'test'
-        dockerDesktopPath = ''
+        dockerDesktopPath = $DockerDesktopPath
         dockerDesktopInstalled = $DockerDesktopInstalled
+        dockerCliBelongsToDesktop = $DockerCliBelongsToDesktop
         dockerCommand = $DockerCommand
         dockerReady = $DockerReady
         dockerServerVersion = ''
         composeReady = $ComposeReady
         composeVersion = ''
         ready = $DockerReady -and $ComposeReady
+        restartPending = $RestartPending
     }
 }
 
@@ -53,8 +58,14 @@ function Assert-Test {
 }
 function Assert-Actions {
     param($Plan, [string]$Outcome, [string[]]$Actions = @(), [string]$Name)
-    Assert-Test ($Plan.Outcome -eq $Outcome) "$Name outcome=$Outcome"
-    Assert-Test (($Plan.Actions -join ',') -eq ($Actions -join ',')) "$Name actions=$($Actions -join ',')"
+    $actualOutcome = [string]$Plan.Outcome
+    $actualActions = [string]($Plan.Actions -join ',')
+    $expectedActions = [string]($Actions -join ',')
+    if ($actualOutcome -ne $Outcome -or $actualActions -ne $expectedActions) {
+        throw ("FAILED: {0}; expected outcome={1} actions=[{2}], actual outcome={3} actions=[{4}], message={5}" -f $Name, $Outcome, $expectedActions, $actualOutcome, $actualActions, $Plan.Message)
+    }
+    Assert-Test $true "$Name outcome=$Outcome"
+    Write-Host "PASS $Name actions=$expectedActions"
 }
 
 $ready = New-TestState -DockerReady $true -ComposeReady $true -DockerCommand 'docker'
@@ -75,9 +86,23 @@ Assert-Test (Test-SetupRequiresElevation $plan) 'fresh provisioning requires ele
 $plan = Get-SetupPlan -State (New-TestState -WslReady $false) -AcceptDockerLicense
 Assert-Actions $plan 'Provision' @('EnsureWsl', 'InstallDockerDesktop') 'WSL-only missing also installs Docker Desktop'
 
-$plan = Get-SetupPlan -State (New-TestState -DockerDesktopInstalled $true)
+$desktopCommand = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
+$desktopPath = 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
+$installedState = New-TestState -DockerDesktopInstalled $true -DockerCliBelongsToDesktop $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand
+$plan = Get-SetupPlan -State $installedState
 Assert-Actions $plan 'Provision' @('StartDockerDesktop') 'installed Docker Desktop is started'
 Assert-Test (-not (Test-SetupRequiresElevation $plan)) 'starting Docker Desktop needs no elevation'
+
+$plan = Get-SetupPlan -State (New-TestState -RestartPending $true -FeatureWsl $false -FeaturePlatform $false -WslReady $false) -AcceptDockerLicense
+Assert-Actions $plan 'RestartRequired' @() 'pending Windows restart defers all provisioning'
+$plan = Get-SetupPlan -State (New-TestState -DockerDesktopInstalled $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand) -AcceptDockerLicense
+Assert-Actions $plan 'Provision' @('InstallDockerDesktop') 'installed Desktop without its CLI is repaired'
+$plan = Get-SetupPlan -State (New-TestState -DockerDesktopInstalled $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand) -SkipDockerInstall
+Assert-Test ($plan.Outcome -eq 'Blocked' -and $plan.Message -match 'CLI is missing') 'repair honors SkipDockerInstall'
+$plan = Get-SetupPlan -State (New-TestState -DockerDesktopInstalled $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand)
+Assert-Test ($plan.Outcome -eq 'Blocked' -and $plan.Message -match 'license') 'Desktop CLI repair requires license acceptance'
+$plan = Get-SetupPlan -State (New-TestState -DockerDesktopInstalled $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand) -AcceptDockerLicense
+Assert-Actions $plan 'Provision' @('InstallDockerDesktop') 'explicit license enables Desktop CLI repair'
 
 $plan = Get-SetupPlan -State (New-TestState -DockerCommand 'custom-docker')
 Assert-Test ($plan.Outcome -eq 'Blocked' -and $plan.Message -match 'custom daemon') 'unreachable custom Docker daemon is blocked without overwriting it'
@@ -96,7 +121,7 @@ Assert-Actions $plan 'Provision' @('EnsureWindowsFeatures', 'EnsureWsl', 'Instal
 # and action functions, leave the exported exit-code contract real.
 $script:SetupLogPath = $testLog
 $originalFunctions = @{}
-foreach ($name in @('Get-SetupHostState', 'Get-SetupPlan', 'Start-SetupDockerDesktopAndWait', 'Invoke-SetupSelfElevation', 'Enable-SetupWindowsFeatures')) {
+foreach ($name in @('Get-SetupHostState', 'Get-SetupPlan', 'Start-SetupDockerDesktopAndWait', 'Invoke-SetupSelfElevation', 'Enable-SetupWindowsFeatures', 'Initialize-SetupWsl', 'Install-SetupDockerDesktop', 'Initialize-SetupDockerCliEnvironment')) {
     $originalFunctions[$name] = (Get-Command -Name $name -CommandType Function).ScriptBlock
 }
 function Restore-TestFunctions {
@@ -104,6 +129,8 @@ function Restore-TestFunctions {
         Set-Item -Path ("function:{0}" -f $name) -Value $originalFunctions[$name]
     }
 }
+$script:cliConfiguredState = $null
+function Initialize-SetupDockerCliEnvironment { param($State) $script:cliConfiguredState = $State; return $null }
 
 Restore-TestFunctions
 function Get-SetupHostState { return (New-TestState -DockerReady $true -ComposeReady $true -DockerCommand 'docker') }
@@ -115,11 +142,12 @@ $code = Invoke-SetupMain
 Assert-Test ($code -eq 0) 'main returns 0 for an already-ready host without elevation'
 
 Restore-TestFunctions
+function Initialize-SetupDockerCliEnvironment { param($State) $script:cliConfiguredState = $State; return $null }
 $script:hostCalls = 0
 function Get-SetupHostState {
     $script:hostCalls++
-    if ($script:hostCalls -le 2) { return (New-TestState -DockerDesktopInstalled $true) }
-    return (New-TestState -DockerReady $true -ComposeReady $true -DockerDesktopInstalled $true)
+    if ($script:hostCalls -le 2) { return $installedState }
+    return (New-TestState -DockerReady $true -ComposeReady $true -DockerDesktopInstalled $true -DockerCliBelongsToDesktop $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand)
 }
 $script:desktopStarted = $false
 function Start-SetupDockerDesktopAndWait { param($DesktopPath, $TimeoutSeconds) $script:desktopStarted = $true }
@@ -130,6 +158,7 @@ $code = Invoke-SetupMain
 Assert-Test ($code -eq 0 -and $script:desktopStarted) 'main starts an installed-but-stopped Docker Desktop and returns 0 when ready'
 
 Restore-TestFunctions
+function Initialize-SetupDockerCliEnvironment { param($State) $script:cliConfiguredState = $State; return $null }
 $script:elevatedAsked = $false
 function Get-SetupHostState { return (New-TestState -FeaturePlatform $false -WslReady $false) }
 function Invoke-SetupSelfElevation { $script:elevatedAsked = $true; return 3010 }
@@ -141,6 +170,7 @@ $code = Invoke-SetupMain
 Assert-Test ($code -eq 3010 -and $script:elevatedAsked) 'main self-elevates for fresh provisioning and propagates restart-required'
 
 Restore-TestFunctions
+function Initialize-SetupDockerCliEnvironment { param($State) $script:cliConfiguredState = $State; return $null }
 $script:featureEnableCalls = @()
 function Get-SetupHostState { return (New-TestState -FeatureWsl $false -FeaturePlatform $false -WslReady $false -DockerDesktopInstalled $true -IsAdministrator $true) }
 function Enable-SetupWindowsFeatures { param($Names) $script:featureEnableCalls = @($Names); return $true }
@@ -150,6 +180,54 @@ $ElevatedWorker = $true
 $AcceptDockerLicense = $true
 $code = Invoke-SetupMain
 Assert-Test ($code -eq 3010 -and $script:featureEnableCalls.Count -eq 2) 'elevated worker enables both WSL features and exits 3010 for restart'
+
+Restore-TestFunctions
+function Initialize-SetupDockerCliEnvironment { param($State) $script:cliConfiguredState = $State; return $null }
+$script:featureSawWsl = $false
+$script:featureSawInstall = $false
+function Get-SetupHostState { return (New-TestState -FeatureWsl $false -FeaturePlatform $false -WslReady $false -IsAdministrator $true) }
+function Enable-SetupWindowsFeatures { param($Names) return $true }
+function Initialize-SetupWsl { $script:featureSawWsl = $true; return [pscustomobject]@{ Ready = $true; RestartRequired = $false; Version = 'test' } }
+function Install-SetupDockerDesktop { $script:featureSawInstall = $true; return $false }
+$CheckOnly = $false
+$EnsureReady = $true
+$ElevatedWorker = $true
+$AcceptDockerLicense = $true
+$code = Invoke-SetupMain
+Assert-Test ($code -eq 3010 -and -not $script:featureSawWsl -and -not $script:featureSawInstall) 'restart after Windows features stops before WSL and Docker Desktop'
+
+Restore-TestFunctions
+function Initialize-SetupDockerCliEnvironment { param($State) $script:cliConfiguredState = $State; return $null }
+$script:wslRestartSawInstall = $false
+function Get-SetupHostState { return (New-TestState -WslReady $false -IsAdministrator $true) }
+function Initialize-SetupWsl { return [pscustomobject]@{ Ready = $false; RestartRequired = $true; Version = '' } }
+function Install-SetupDockerDesktop { $script:wslRestartSawInstall = $true; return $false }
+$CheckOnly = $false
+$EnsureReady = $true
+$ElevatedWorker = $true
+$AcceptDockerLicense = $true
+$code = Invoke-SetupMain
+Assert-Test ($code -eq 3010 -and -not $script:wslRestartSawInstall) 'restart after WSL install stops before Docker Desktop'
+
+Restore-TestFunctions
+function Initialize-SetupDockerCliEnvironment { param($State) $script:cliConfiguredState = $State; return $null }
+$script:provisionCalls = @()
+$script:provisionHostCalls = 0
+function Get-SetupHostState {
+    $script:provisionHostCalls++
+    if ($script:provisionHostCalls -eq 1) { return (New-TestState -FeatureWsl $false -FeaturePlatform $false -WslReady $false -IsAdministrator $true) }
+    return (New-TestState -DockerReady $true -ComposeReady $true -DockerDesktopInstalled $true -DockerCliBelongsToDesktop $true -DockerDesktopPath $desktopPath -DockerCommand $desktopCommand)
+}
+function Enable-SetupWindowsFeatures { param($Names) $script:provisionCalls += 'features'; return $false }
+function Initialize-SetupWsl { $script:provisionCalls += 'wsl'; return [pscustomobject]@{ Ready = $true; RestartRequired = $false; Version = 'test' } }
+function Install-SetupDockerDesktop { $script:provisionCalls += 'docker'; return $false }
+$CheckOnly = $false
+$EnsureReady = $true
+$ElevatedWorker = $true
+$AcceptDockerLicense = $true
+$code = Invoke-SetupMain
+Assert-Test ($code -eq 0 -and (($script:provisionCalls -join ',') -eq 'features,wsl,docker')) 'no-restart first install runs features, WSL, and Docker Desktop in order'
+Assert-Test ($script:cliConfiguredState -and $script:cliConfiguredState.ready) 'ready Desktop install configures the CLI environment'
 
 Restore-TestFunctions
 function Get-SetupHostState { return (New-TestState -DockerCommand 'custom-docker') }

@@ -2,7 +2,7 @@
 
 多平台（抖店 / 微信小店 / 快手小店）产品仓库底座：**Spring Boot 3.5 + Java 21 + PostgreSQL 16 + Vue 3 + Element Plus + Docker Compose**。
 
-当前版本 **v0.23.0（数据库自动配置与端口自动选择）**。系统沿用 v0.21.0 业务基线：模块化单体后端、平台适配 SPI、逐级开户与汇报链数据范围、商品/店铺下发与资料增强、AI 素材工坊、官方商城采集、微信小店官方同步、微信小程序窗口读取插件及可选局域网协作；账户仍只保留初始管理员 `admin / 123456`，无演示快捷登录。v0.21.1 的无控制台桌面启动器修复与 v0.22.0 的首次安装运行环境准备继续保留。**v0.23.0 新增**：首次启动自动生成独立的数据库/Redis/JWT/微信凭据密钥；启动时检测端口占用，自动选择空闲端口并同步本机数据库连接、跨域来源、前端代理与自有的数据库/Redis 端口复用。详见下方 v0.23.0 更新、[docs/VERIFICATION.md](docs/VERIFICATION.md)、[docs/USER_GUIDE.md](docs/USER_GUIDE.md) 与 [docs/INSTALLER.md](docs/INSTALLER.md)。
+当前版本 **v0.24.0（首次安装自动准备修复与 Docker Desktop CLI 自动配置）**。系统沿用 v0.21.0 业务基线：模块化单体后端、平台适配 SPI、逐级开户与汇报链数据范围、商品/店铺下发与资料增强、AI 素材工坊、官方商城采集、微信小店官方同步、微信小程序窗口读取插件及可选局域网协作；账户仍只保留初始管理员 `admin / 123456`，无演示快捷登录。v0.21.1 的无控制台桌面启动器、v0.22.0 的首次安装运行环境准备、v0.23.0 的数据库随机配置与端口自动选择继续保留。**v0.24.0 修复**首次安装需要重启时被误报为“运行环境准备未完成（退出码1）”的流转，并自动发现/修复/接入 Docker Desktop CLI。详见下方 v0.24.0 更新、[docs/VERIFICATION.md](docs/VERIFICATION.md)、[docs/USER_GUIDE.md](docs/USER_GUIDE.md) 与 [docs/INSTALLER.md](docs/INSTALLER.md)。
 
 > **真实接口的验收边界（v0.21.0）**：凭据只在服务端环境变量读取，渠道状态可诊断，真实网关调用接口保持实现。微信同步已从请求事务解耦到持久化 outbox worker，失败重试/状态可查询；默认库有已配置的微信店铺，但真实商户写入仍按原有边界。快手关键词仍走开放平台接口，需 `APP_KUAISHOU_*` 三项配置，本轮未提供真实快手凭据。v0.19.0 的窗口读取插件只在后端所在的同一台 Windows 电脑上工作：读取已打开快手小程序的可见文本（UI Automation）与页面地址中的数字商品/店铺 ID（不保留/不回传 shareToken），从本机微信 WebView 缓存定位当前商品媒体地址，并经快手 CDN 下载主图/详情图/视频原文件到 Goods；**不调用快手商品接口、不读取聊天记录或剪贴板、不发送键盘/鼠标输入**。本次用微信「文件传输助手」中的真实快手商品卡片、真实 WMPF 窗口与本地缓存完成实测（主图9/详情11/视频1；字段与媒体均未经快手官方复核，页面价格/销量为动态文案）。缺具体 SKU/条码/库存、品牌/类目/平台规格或公开分享链接，不补造；仅人工保存不自动发布。拼多多关键词和复制链接读取均采用移动网页版 SSR：关键词读 `search_result.html` 的 `window.rawData`，链接读取最终 `goods.html?goods_id=...` 的公开/登录态详情页，均需服务端私密 `APP_PINDUODUO_H5_COOKIE`。快手纯文字分享只在服务端本地解析用户粘贴的文案，不发外网请求。未使用真实拼多多登录会话完成线上链接或搜索采集验收，缺会话/过期/验证页会明确提示，不调用私有 API、不生成风控令牌、不绕过验证码。平台字段、权限与审核以实际账户为准。抖音、未配置或限定平台的发布仍按 MOCK/真实渠道边界工作；拼多多不新增商家发布适配器。
 >
@@ -13,6 +13,13 @@
 > **GitHub 仓库与历史归档**：本仓库首次纳入 Git 时的源码基线是 v0.21.0；原开发目录此前没有 Git 历史，因此更早版本没有源码快照。保留的历史验证资料与 v0.16.0–v0.21.1 构建包见 [docs/GITHUB_RELEASES.md](docs/GITHUB_RELEASES.md)。下文 `dist/…`、`backend/target/…` 等是本地构建/打包路径，不随 Git 跟踪；在 GitHub 下载可执行版本请使用 Releases 中的归档资产（旧版 Release 标签仅归档二进制，不代表旧版源码）。
 
 > **工作区迁移（2026-12-30，最终位置）**：本地工作副本已整体迁至 `E:\DSH WorkState\Management Syetem`，开发、构建与 Docker Compose 现从此目录运行。本文活动路径与命令已更新为该副本；历史发布归档与旧版验证原文保留当时记录。
+
+## v0.24.0 更新：首次安装自动准备与 Docker Desktop CLI 修复（2026-12-31）
+
+- **退出码1问题**：针对 Windows 安装 v0.23.0 后出现“程序文件已安装，但运行环境准备未完成（退出码1）”。修正 WSL 安装/更新后必须重启时的等待、状态传递与续接：脚本保留进度并返回 `3010`（待重启），安装向导明确提示需要重启，不再把它当作失败；重启后打开桌面「产品仓库」或重新运行安装向导即可从当前步骤继续，无需重装。取消管理员授权仍有独立退出码 `5`，真实失败仍为 `1`，日志保留具体阻塞原因。
+- **自动完成环境并配置 Docker Desktop CLI**：安装/发现 Docker Desktop 后，从当前用户或所有用户安装、自定义目录、已有 `DOCKER_CLI_PATH`/CLI 插件目录自动定位 `docker.exe` 与插件；写入当前用户 `PATH` 并立即用于当前进程，新开终端可直接执行 `docker` 和 `docker compose`。桌面程序已安装但 CLI 缺失时，在确认许可后自动修复/重装；已有健康 Docker（含兼容的非 Desktop 引擎）直接复用，不覆盖。相关逻辑集中在 `scripts/runtime-config.ps1`、`installer/runtime/setup-runtime.ps1` 与两份 `one-click-start.ps1`。
+- **本轮验证**：运行环境准备脚本 27 项通过（新增重启续接、all-users Desktop CLI 发现/修复、CLI 环境写入与失败不改宿主），运行时配置 65 项断言通过，Docker CLI 专项 13 项通过；后端 **92 tests / 0 失败/错误/跳过**，前端生产构建 1759 modules 成功。新安装包在本机已就绪宿主上标准 NSIS `/S` 覆盖 v0.23.0 退出 0，实际运行新 `setup-runtime.ps1` 并返回就绪；保留 `.env` 与专属数据库/Redis；从安装目录启动 `READY v0.24.0`、健康 UP、info 与前端版本正确。**未在用户的全新 Windows 机器上实际执行 UAC/DISM/WSL 安装、Docker Desktop 下载或真实重启续接**，这些分支由脚本测试验证；如目标机仍失败，请提供安装根 `logs\setup-runtime.log` 并先运行 `scripts\setup-runtime.ps1 -CheckOnly`。
+- **交付（仅本地，未推送）**：`dist/installer/ProductWarehouse-Setup-0.24.0.exe` **118,812,645 字节**，SHA-256 `ee3bd83cc17a7880cb29397e321b6f83aa28ecd6d02701ec4cd7150d6018c8ec`；后端 JAR `product-warehouse-backend-0.24.0.jar` **69,293,839 字节**，SHA-256 `e03463d7a74aeb9e2d4dff7325e134fd7b8fd5a8308a61d22f6c65030a787610`。使用说明已同步 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)、根 `使用说明.md` 与 `dist/installer/产品仓库管理系统使用说明.md`；证据见 [docs/VERIFICATION.md](docs/VERIFICATION.md) 顶部。
 
 ## v0.23.0 更新：数据库自动配置与端口自动选择（2026-12-31）
 

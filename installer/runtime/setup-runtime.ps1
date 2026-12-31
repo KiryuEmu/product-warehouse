@@ -40,6 +40,14 @@ $script:WslFeatureNames = @(
     'VirtualMachinePlatform'
 )
 $script:DockerInstallerUrl = 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe'
+$runtimeHelper = Join-Path $PSScriptRoot 'runtime-config.ps1'
+if (-not (Test-Path -LiteralPath $runtimeHelper -PathType Leaf)) {
+    $runtimeHelper = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts\runtime-config.ps1'
+}
+if (-not (Test-Path -LiteralPath $runtimeHelper -PathType Leaf)) {
+    throw 'Shared runtime-config.ps1 is missing. Please reinstall Product Warehouse.'
+}
+. $runtimeHelper
 
 if ($LogPath) {
     $script:SetupLogPath = [IO.Path]::GetFullPath($LogPath)
@@ -101,6 +109,22 @@ function Test-SetupAdministrator {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Test-SetupPendingRestart {
+    foreach ($path in @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+    )) {
+        try { if (Test-Path -LiteralPath $path) { return $true } } catch { }
+    }
+    try {
+        $sessionManager = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction Stop
+        $pending = $sessionManager.PSObject.Properties['PendingFileRenameOperations']
+        if ($pending -and @($pending.Value).Count -gt 0) { return $true }
+    }
+    catch { }
+    return $false
+}
+
 function Find-SetupDockerDesktop {
     if ($script:SetupDesktopOverride) {
         if (Test-Path -LiteralPath $script:SetupDesktopOverride -PathType Leaf) {
@@ -108,15 +132,7 @@ function Find-SetupDockerDesktop {
         }
         return ''
     }
-    $candidates = @(
-        (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Docker\Docker\Docker Desktop.exe')
-    )
-    foreach ($path in $candidates) {
-        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
-    }
-    return ''
+    return (Get-RuntimeDockerDesktopExecutable)
 }
 
 function Resolve-SetupDockerCli {
@@ -128,18 +144,14 @@ function Resolve-SetupDockerCli {
         if ($explicit) { return $explicit.Source }
         return ''
     }
-    foreach ($name in @('docker.exe', 'docker.cmd', 'docker')) {
-        $candidate = Get-Command $name -ErrorAction SilentlyContinue
-        if ($candidate -and $candidate.Source) { return $candidate.Source }
-    }
-    foreach ($path in @(
-        (Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin\docker.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Docker\Docker\resources\bin\docker.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin\docker.exe')
-    )) {
-        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
-    }
-    return ''
+    $desktop = Find-SetupDockerDesktop
+    return (Resolve-RuntimeDockerCli -DesktopPath $desktop)
+}
+
+function Test-SetupDockerDesktopCliPath {
+    param([AllowEmptyString()][string]$Path = '')
+    if (-not $Path) { return $false }
+    return [bool]($Path -match '(?i)\\(?:Docker\\Docker|DockerDesktop|Programs\\DockerDesktop|Programs\\Docker\\Docker)\\resources\\bin\\docker\.exe$')
 }
 
 function Get-SetupFeatureInfo {
@@ -242,6 +254,15 @@ function Get-SetupHostState {
     $wsl = Get-SetupWslInfo
     $desktop = Find-SetupDockerDesktop
     $cli = Resolve-SetupDockerCli
+    $desktopCli = Test-SetupDockerDesktopCliPath -Path $cli
+    $pluginDirectory = ''
+    if ($cli -and ($desktop -or $desktopCli)) {
+        try {
+            $pluginDirectory = Find-RuntimeDockerDesktopPlugin -DesktopPath $desktop -DockerCli $cli
+            Set-RuntimeDockerCliEnvironment -DockerCli $cli -DockerDesktop $desktop -PluginDirectory $pluginDirectory | Out-Null
+        }
+        catch { $pluginDirectory = '' }
+    }
     $probe = Get-SetupDockerProbe -Cli $cli
     return [pscustomobject][ordered]@{
         checkedAt = (Get-Date).ToString('o')
@@ -259,12 +280,15 @@ function Get-SetupHostState {
         wslVersion = [string]$wsl.Version
         dockerDesktopPath = [string]$desktop
         dockerDesktopInstalled = [bool]$desktop
+        dockerCliBelongsToDesktop = [bool]$desktopCli
+        dockerDesktopCliPluginDirectory = [string]$pluginDirectory
         dockerCommand = [string]$cli
         dockerReady = [bool]$probe.Ready
         dockerServerVersion = [string]$probe.ServerVersion
         composeReady = [bool]$probe.ComposeReady
         composeVersion = [string]$probe.ComposeVersion
         ready = [bool]($probe.Ready -and $probe.ComposeReady)
+        restartPending = [bool](Test-SetupPendingRestart)
     }
 }
 
@@ -281,6 +305,10 @@ function Get-SetupPlan {
     )
     if ($State.DockerReady -and $State.ComposeReady) {
         return New-SetupPlan -Outcome 'Ready' -Message 'Docker engine and Compose v2 are already available; no changes are needed.'
+    }
+    $restartProperty = $State.PSObject.Properties['restartPending']
+    if ($restartProperty -and [bool]$restartProperty.Value) {
+        return New-SetupPlan -Outcome 'RestartRequired' -Message 'Windows is waiting for a restart to finish updating virtualization components. Restart Windows, then launch Product Warehouse again; setup resumes automatically.'
     }
     if ($State.DockerReady -and -not $State.ComposeReady) {
         return New-SetupPlan -Outcome 'Blocked' -Message 'Docker is running, but the Docker Compose v2 plugin is missing. Install the Compose plugin or repair Docker Desktop, then retry.'
@@ -301,10 +329,21 @@ function Get-SetupPlan {
     }
     if (-not $State.WslReady) { $actions += 'EnsureWsl' }
 
-    if ($State.DockerDesktopInstalled) {
+    $desktopCliProperty = $State.PSObject.Properties['dockerCliBelongsToDesktop']
+    $desktopCli = [bool]($desktopCliProperty -and [bool]$desktopCliProperty.Value)
+    if ($State.DockerDesktopInstalled -and $desktopCli) {
         $actions += 'StartDockerDesktop'
     }
-    elseif ($State.DockerCommand) {
+    elseif ($State.DockerDesktopInstalled) {
+        if ($SkipDockerInstall) {
+            return New-SetupPlan -Outcome 'Blocked' -Message 'Docker Desktop is installed but its CLI is missing and -SkipDockerInstall was requested. Repair Docker Desktop or add its CLI directory to PATH, then retry.'
+        }
+        elseif (-not $AcceptDockerLicense) {
+            return New-SetupPlan -Outcome 'Blocked' -Message 'Repairing Docker Desktop and its CLI requires accepting its license. Re-run with -AcceptDockerLicense after reviewing https://docs.docker.com/subscription/desktop-license/.'
+        }
+        else { $actions += 'InstallDockerDesktop' }
+    }
+    elseif ($State.DockerCommand -and -not $desktopCli) {
         return New-SetupPlan -Outcome 'Blocked' -Message 'A Docker CLI exists, but its daemon is not reachable and Docker Desktop is not installed. Start that custom daemon (for example the WSL-based Docker service) or install Docker Desktop, then retry.'
     }
     elseif ($SkipDockerInstall) {
@@ -349,17 +388,43 @@ function Initialize-SetupWsl {
         throw 'The Windows Subsystem for Linux command is missing. Use Windows 10/11 x64 with Microsoft WSL installed.'
     }
     Write-SetupLog 'Installing or updating the Microsoft WSL runtime (no Linux distribution is installed by this step)...'
-    $install = Invoke-SetupNative -FilePath $wsl -Arguments @('--install', '--no-distribution')
-    Write-SetupLog ("wsl --install --no-distribution: exit {0}" -f $install.ExitCode)
-    if ($install.ExitCode -ne 0) {
-        Write-SetupLog ("WSL install returned {0}; trying the web-download update path. {1}" -f $install.ExitCode, $install.Output) 'WARN'
-        $update = Invoke-SetupNative -FilePath $wsl -Arguments @('--update', '--web-download')
-        Write-SetupLog ("wsl --update --web-download: exit {0}" -f $update.ExitCode)
-        if ($update.ExitCode -ne 0) {
-            throw ("WSL runtime setup failed. Check Windows Update/network access, then run 'wsl --install --no-distribution' manually. Last output: {0}" -f $update.Output)
+    $oldUtf8 = $env:WSL_UTF8
+    try {
+        $env:WSL_UTF8 = '1'
+        $attempts = @(
+            @{ Label = 'wsl --install --no-distribution'; Arguments = @('--install', '--no-distribution') },
+            @{ Label = 'wsl --install --no-distribution --web-download'; Arguments = @('--install', '--no-distribution', '--web-download') },
+            @{ Label = 'wsl --update --web-download'; Arguments = @('--update', '--web-download') },
+            @{ Label = 'wsl --update'; Arguments = @('--update') }
+        )
+        $lastOutput = ''
+        foreach ($attempt in $attempts) {
+            Write-SetupLog ("Trying {0}..." -f $attempt.Label)
+            $result = Invoke-SetupNative -FilePath $wsl -Arguments $attempt.Arguments
+            $lastOutput = [string]$result.Output
+            $summary = ($lastOutput -replace '\s+', ' ').Trim()
+            if ($summary.Length -gt 500) { $summary = $summary.Substring(0, 500) }
+            Write-SetupLog ("{0}: exit {1}. {2}" -f $attempt.Label, $result.ExitCode, $summary)
+            $info = Get-SetupWslInfo
+            if ($info.Ready) {
+                Write-SetupLog ("WSL runtime is ready: {0}" -f $info.Version)
+                return [pscustomobject]@{ Ready = $true; RestartRequired = $false; Version = [string]$info.Version }
+            }
+            $needsRestart = [bool]($result.ExitCode -in @(0, 3010, 1641) -or
+                (Test-SetupPendingRestart) -or
+                ($lastOutput -match '(?i)restart|reboot'))
+            if ($needsRestart) {
+                Write-SetupLog 'WSL has been installed but Windows must restart before the WSL 2 runtime can be queried. No Docker Desktop installation is attempted in this boot.' 'WARN'
+                return [pscustomobject]@{ Ready = $false; RestartRequired = $true; Version = '' }
+            }
+            Write-SetupLog ("{0} did not make WSL ready; trying the next supported installation path." -f $attempt.Label) 'WARN'
         }
+        throw ("WSL runtime setup failed after install and update attempts. Check Windows Update/network access, then run 'wsl --install --no-distribution' manually. Last output: {0}" -f $lastOutput)
     }
-    return (Get-SetupWslInfo).Ready
+    finally {
+        if ($null -eq $oldUtf8) { Remove-Item Env:WSL_UTF8 -ErrorAction SilentlyContinue }
+        else { $env:WSL_UTF8 = $oldUtf8 }
+    }
 }
 
 function Install-SetupDockerDesktop {
@@ -376,17 +441,36 @@ function Install-SetupDockerDesktop {
             New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
         }
         $installer = Join-Path $cacheDir 'Docker Desktop Installer.exe'
-        Write-SetupLog 'Docker Desktop is missing. Downloading the official installer from desktop.docker.com; this can take several minutes...'
-        $oldProgress = $ProgressPreference
-        $ProgressPreference = 'SilentlyContinue'
-        try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri $script:DockerInstallerUrl -OutFile $installer -UseBasicParsing -TimeoutSec 900
+        $download = $installer + '.download'
+        $cached = $false
+        if ((Test-Path -LiteralPath $installer -PathType Leaf) -and ((Get-Item -LiteralPath $installer).Length -gt 10MB)) {
+            try {
+                $oldSignature = Get-AuthenticodeSignature -LiteralPath $installer -ErrorAction Stop
+                $cached = ($oldSignature.Status -eq 'Valid' -and $oldSignature.SignerCertificate -and $oldSignature.SignerCertificate.Subject -match 'Docker')
+            }
+            catch { $cached = $false }
         }
-        catch {
-            throw ("Could not download Docker Desktop. Install it manually from https://www.docker.com/products/docker-desktop/ or retry with -DockerInstallerPath <official-installer.exe>. Detail: {0}" -f $_.Exception.Message)
+        if ($cached) {
+            Write-SetupLog ("Reusing the verified Docker Desktop installer cache: {0}" -f $installer)
         }
-        finally { $ProgressPreference = $oldProgress }
+        else {
+            Write-SetupLog 'Docker Desktop is missing. Downloading the official installer from desktop.docker.com; this can take several minutes...'
+            $oldProgress = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
+                Invoke-WebRequest -Uri $script:DockerInstallerUrl -OutFile $download -UseBasicParsing -TimeoutSec 900
+                if (-not (Test-Path -LiteralPath $download -PathType Leaf) -or (Get-Item -LiteralPath $download).Length -lt 10MB) {
+                    throw 'The downloaded installer file is missing or unexpectedly small.'
+                }
+                Move-Item -LiteralPath $download -Destination $installer -Force
+            }
+            catch {
+                throw ("Could not download Docker Desktop. Install it manually from https://www.docker.com/products/docker-desktop/ or retry with -DockerInstallerPath <official-installer.exe>. Detail: {0}" -f $_.Exception.Message)
+            }
+            finally { $ProgressPreference = $oldProgress }
+        }
     }
 
     $signature = Get-AuthenticodeSignature -LiteralPath $installer -ErrorAction Stop
@@ -398,13 +482,76 @@ function Install-SetupDockerDesktop {
     }
     Write-SetupLog ("Docker Desktop installer signature is valid: {0}" -f $signature.SignerCertificate.Subject)
     Write-SetupLog 'Installing Docker Desktop in quiet mode with the WSL 2 backend. The Docker Desktop Subscription Service Agreement is accepted for this installation...'
-    $process = Start-Process -FilePath $installer -ArgumentList 'install --quiet --accept-license --backend=wsl-2' -Wait -PassThru -ErrorAction Stop
-    Write-SetupLog ("Docker Desktop installer exited with code {0}." -f $process.ExitCode)
-    if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
-        throw ("Docker Desktop installer failed with exit code {0}. See Docker Desktop installer logs under %LOCALAPPDATA%\\Docker\\log." -f $process.ExitCode)
+    $attempts = @(
+        @{ Label = 'per-user'; Arguments = @('install', '--user', '--quiet', '--accept-license', '--backend=wsl-2') },
+        @{ Label = 'all-users fallback'; Arguments = @('install', '--quiet', '--accept-license', '--backend=wsl-2', '--always-run-service') }
+    )
+    $failures = @()
+    foreach ($attempt in $attempts) {
+        Write-SetupLog ("Starting Docker Desktop installer ({0})..." -f $attempt.Label)
+        $process = Start-Process -FilePath $installer -ArgumentList ($attempt.Arguments -join ' ') -Wait -PassThru -ErrorAction Stop
+        Write-SetupLog ("Docker Desktop installer ({0}) exited with code {1}." -f $attempt.Label, $process.ExitCode)
+        if ($process.ExitCode -eq 3010) {
+            Write-SetupLog 'Docker Desktop requires a Windows restart to finish installation.' 'WARN'
+            return $true
+        }
+        if ($process.ExitCode -eq 0) {
+            $desktop = ''
+            $cli = ''
+            for ($i = 0; $i -lt 20; $i++) {
+                $desktop = Find-SetupDockerDesktop
+                $cli = Resolve-SetupDockerCli
+                if ($desktop -and $cli) { break }
+                Start-Sleep -Seconds 2
+            }
+            if ($desktop -and $cli) {
+                Write-SetupLog ("Docker Desktop installed at {0}; CLI={1}." -f $desktop, $cli)
+                return $false
+            }
+            if ($desktop -and -not $cli) {
+                $failures += ("{0}: Docker Desktop.exe was found at {1}, but its Docker CLI was not found" -f $attempt.Label, $desktop)
+            }
+            else {
+                $failures += ("{0}: installer returned 0 but Docker Desktop.exe was not found" -f $attempt.Label)
+            }
+        }
+        else {
+            $failures += ("{0}: exit {1}" -f $attempt.Label, $process.ExitCode)
+        }
+        Write-SetupLog ("Docker Desktop installer attempt did not complete normally: {0}" -f $failures[-1]) 'WARN'
     }
-    for ($i = 0; $i -lt 15 -and -not (Find-SetupDockerDesktop); $i++) { Start-Sleep -Seconds 2 }
-    return [bool]($process.ExitCode -eq 3010)
+    throw ("Docker Desktop automatic installation failed. Attempts: {0}. See Docker Desktop installer logs under %LOCALAPPDATA%\\Docker\\log and %LOCALAPPDATA%\\Docker\\log\\host." -f ($failures -join '; '))
+}
+
+function Initialize-SetupDockerCliEnvironment {
+    param([Parameter(Mandatory = $true)]$State)
+    $cli = ''
+    if ($State.PSObject.Properties['dockerCommand']) { $cli = [string]$State.dockerCommand }
+    if (-not $cli) { return $null }
+    $desktop = ''
+    if ($State.PSObject.Properties['dockerDesktopPath']) { $desktop = [string]$State.dockerDesktopPath }
+    $belongsProperty = $State.PSObject.Properties['dockerCliBelongsToDesktop']
+    $belongs = [bool]($belongsProperty -and $belongsProperty.Value)
+    $installedProperty = $State.PSObject.Properties['dockerDesktopInstalled']
+    $installed = [bool]($installedProperty -and $installedProperty.Value)
+    if (-not $desktop -and -not $belongs -and -not $installed) { return $null }
+    try {
+        $pluginDirectory = Find-RuntimeDockerDesktopPlugin -DesktopPath $desktop -DockerCli $cli
+        $configured = Set-RuntimeDockerCliEnvironment -DockerCli $cli -DockerDesktop $desktop -PluginDirectory $pluginDirectory -Persist
+        Write-SetupLog ("Docker CLI environment configured: CLI={0}; Desktop CLI plugin directory={1}." -f $configured.DockerCli, $(if ($configured.PluginDirectory) { $configured.PluginDirectory } else { 'not found (optional for older Docker Desktop releases)' }))
+        if ($configured.PluginDirectory) {
+            $status = Invoke-SetupNative -FilePath $cli -Arguments @('desktop', 'status', '--format', 'json')
+            $statusSummary = ([string]$status.Output -replace '\s+', ' ').Trim()
+            if ($statusSummary.Length -gt 300) { $statusSummary = $statusSummary.Substring(0, 300) }
+            if ($status.ExitCode -eq 0) { Write-SetupLog ("Docker Desktop CLI is available: {0}" -f $statusSummary) }
+            else { Write-SetupLog ("Docker Desktop CLI status returned exit {0}: {1}" -f $status.ExitCode, $statusSummary) 'WARN' }
+        }
+        return $configured
+    }
+    catch {
+        Write-SetupLog ("Docker CLI environment configuration will be retried by the launcher: {0}" -f $_.Exception.Message) 'WARN'
+        return $null
+    }
 }
 
 function Start-SetupDockerDesktopAndWait {
@@ -471,12 +618,17 @@ function Invoke-SetupMain {
     $plan = Get-SetupPlan -State $state -AcceptDockerLicense:$AcceptDockerLicense -SkipDockerInstall:$SkipDockerInstall
     Write-SetupLog ("Plan: {0}; actions: {1}" -f $plan.Outcome, ($(if ($plan.Actions.Count -gt 0) { $plan.Actions -join ', ' } else { 'none' })))
     if ($plan.Outcome -eq 'Ready') {
+        Initialize-SetupDockerCliEnvironment -State $state | Out-Null
         Write-SetupLog 'Host runtime is ready. No change needed.'
         return 0
     }
     if ($plan.Outcome -eq 'Blocked') {
         Write-SetupLog $plan.Message 'ERROR'
         return 1
+    }
+    if ($plan.Outcome -eq 'RestartRequired') {
+        Write-SetupLog $plan.Message 'WARN'
+        return 3010
     }
 
     if ((Test-SetupRequiresElevation -Plan $plan) -and -not $state.isAdministrator) {
@@ -487,35 +639,44 @@ function Invoke-SetupMain {
         return Invoke-SetupSelfElevation
     }
 
-    $restartRequired = $false
     if ($plan.Actions -contains 'EnsureWindowsFeatures') {
         $missing = @($script:WslFeatureNames)
         if ($state.FeatureQueryKnown) {
             $missing = @($script:WslFeatureNames | Where-Object { -not $state.FeatureStates[$_] })
         }
         if ($missing.Count -gt 0) {
-            if (Enable-SetupWindowsFeatures -Names $missing) { $restartRequired = $true }
+            if (Enable-SetupWindowsFeatures -Names $missing) {
+                Write-SetupLog 'Windows restart is required to finish enabling virtualization features. WSL and Docker Desktop installation is deferred until after restart; launch Product Warehouse again afterwards.' 'WARN'
+                return 3010
+            }
         }
     }
     if ($plan.Actions -contains 'EnsureWsl') {
-        try {
-            if (-not (Initialize-SetupWsl)) { $restartRequired = $true }
+        $wslSetup = Initialize-SetupWsl
+        if ($wslSetup -is [bool]) {
+            if (-not $wslSetup) {
+                Write-SetupLog 'WSL must be finalized after restart. Docker Desktop installation is deferred until then.' 'WARN'
+                return 3010
+            }
         }
-        catch {
-            if ($restartRequired) { Write-SetupLog ("WSL must be finalized after restart: {0}" -f $_.Exception.Message) 'WARN' }
-            else { throw }
+        elseif ($wslSetup.RestartRequired) {
+            Write-SetupLog 'WSL must be finalized after restart. Docker Desktop installation is deferred until then.' 'WARN'
+            return 3010
+        }
+        elseif (-not $wslSetup.Ready) {
+            throw 'WSL runtime did not report readiness after setup.'
         }
     }
     if ($plan.Actions -contains 'InstallDockerDesktop') {
-        if (Install-SetupDockerDesktop) { $restartRequired = $true }
-    }
-    if ($restartRequired) {
-        Write-SetupLog 'Windows restart is required to finish enabling virtualization/WSL. Restart Windows, then launch Product Warehouse again: the first-run setup resumes automatically.' 'WARN'
-        return 3010
+        if (Install-SetupDockerDesktop) {
+            Write-SetupLog 'Windows restart is required to finish installing Docker Desktop. Restart Windows, then launch Product Warehouse again: the first-run setup resumes automatically.' 'WARN'
+            return 3010
+        }
     }
 
     $fresh = Get-SetupHostState
     if ($fresh.ready) {
+        Initialize-SetupDockerCliEnvironment -State $fresh | Out-Null
         Write-SetupLog ("Host runtime is ready: Docker engine {0}, Compose {1}." -f $fresh.dockerServerVersion, $fresh.composeVersion)
         return 0
     }
@@ -525,6 +686,7 @@ function Invoke-SetupMain {
         if (-not $fresh.ready) {
             throw ("Docker Desktop reported readiness but the follow-up probe failed. DockerOK={0}; ComposeOK={1}. See {2}" -f $fresh.dockerReady, $fresh.composeReady, $script:SetupLogPath)
         }
+        Initialize-SetupDockerCliEnvironment -State $fresh | Out-Null
         Write-SetupLog ("Host runtime is ready: Docker engine {0}, Compose {1}." -f $fresh.dockerServerVersion, $fresh.composeVersion)
         return 0
     }

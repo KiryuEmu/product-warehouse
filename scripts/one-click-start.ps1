@@ -76,6 +76,8 @@ function Update-SessionPath {
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $env:Path = "$machinePath;$userPath"
+    $plugins = [Environment]::GetEnvironmentVariable('DOCKER_CLI_PLUGINS_EXTRA_DIRS', 'User')
+    if ($plugins) { $env:DOCKER_CLI_PLUGINS_EXTRA_DIRS = $plugins }
 }
 
 function Import-ProjectEnv {
@@ -521,14 +523,20 @@ function Invoke-Main {
         Write-LauncherLog ('端口 ' + $frontendPort + ' 已有其他监听，将自动选择空闲前端端口。') 'WARN'
     }
 
-    $dockerCommand = Get-Command 'docker.exe' -ErrorAction SilentlyContinue
-    if (-not $dockerCommand) { $dockerCommand = Get-Command 'docker.cmd' -ErrorAction SilentlyContinue }
-    if (-not $dockerCommand) { $dockerCommand = Get-Command 'docker' -ErrorAction SilentlyContinue }
+    $dockerCommand = Resolve-RuntimeDockerCli
+    if ($dockerCommand) {
+        try {
+            $dockerDesktopExe = Get-RuntimeDockerDesktopExecutable
+            $dockerPlugin = Find-RuntimeDockerDesktopPlugin -DesktopPath $dockerDesktopExe -DockerCli $dockerCommand
+            Set-RuntimeDockerCliEnvironment -DockerCli $dockerCommand -DockerDesktop $dockerDesktopExe -PluginDirectory $dockerPlugin | Out-Null
+        }
+        catch { }
+    }
     $ownedPorts = @()
     if ($dockerCommand) {
         # docker-compose.yml fixes this project name. Own PostgreSQL/Redis
         # mappings are reusable and keep their volumes; everything else moves.
-        $ownedPorts = @(Get-RuntimeOwnedPublishedPorts -DockerPath ([string]$dockerCommand.Source) -ProjectName 'management-system' -Services @('postgres', 'redis'))
+        $ownedPorts = @(Get-RuntimeOwnedPublishedPorts -DockerPath ([string]$dockerCommand) -ProjectName 'management-system' -Services @('postgres', 'redis'))
     }
     if ($reuseBackend) { $ownedPorts += $backendPort }
     if ($reuseFrontend) { $ownedPorts += $frontendPort }

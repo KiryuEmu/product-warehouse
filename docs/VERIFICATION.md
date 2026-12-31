@@ -1,6 +1,35 @@
-# 产品仓库管理系统 — 验证报告（v0.23.0，2026-12-31）
+# 产品仓库管理系统 — 验证报告（v0.24.0，2026-12-31）
 
-## v0.23.0 当前：数据库自动配置与端口自动选择
+## v0.24.0 当前：首次安装自动准备修复与 Docker Desktop CLI 配置（仅本地未推送）
+
+### A. 用户问题、改动与边界
+
+- 用户截图 m03669/m03670：Windows 机器安装 v0.23.0 时提示“程序文件已安装，但运行环境准备未完成（退出码1）”，要求自动完成环境配置并设置 Docker Desktop CLI。未取得用户该机 `logs\setup-runtime.log`，不把猜测当作该机实测根因；本轮修复 v0.23.0 在“安装 WSL/功能后需要重启”和“CLI 未进入 PATH/已有 Desktop CLI 缺失”两条链路上的可复现缺口。
+- `installer/runtime/setup-runtime.ps1`：WSL 安装/更新/启用功能需要重启时保存并返回待重启状态，不再继续等待未完成的 Docker 或报普通失败；`-EnsureReady` 可以从前次进度续接。`-CheckOnly` 仍只读；真实失败保持退出码1，UAC 取消5，待重启3010。安装器/图形启动器会显示需重启并保留续接状态。
+- `scripts/runtime-config.ps1` + `installer/runtime/setup-runtime.ps1`：发现 Docker Desktop 后解析 per-user/all-users/自定义目录的 `docker.exe` 与 CLI 插件，尊重已有 `DOCKER_CLI_PATH` / `DOCKER_CLI_PLUGINS_EXTRA_DIRS`；把 CLI 加入当前用户环境变量及当前进程，必要时在许可已接受时修复/重装已有 Desktop；不覆盖健康自定义引擎，不伪造替代 docker 命令。两份 `one-click-start.ps1` 在安装/启动阶段等待 Desktop 就绪、调用 CLI 修复并保留续接。
+- 业务 Java/前端功能、API（64）与数据库迁移（V1–V9）未改；仅版本、启动/准备脚本、测试和文档。源码/安装运行仍是 Windows PowerShell 5.1；脚本自身不改固件虚拟化。真实新机 UAC、DISM、Docker 下载/安装与重启后的系统环境未在本机复现，自动测试仅验证决策/编排与 CLI 发现，不宣称每台新机均实机通过。
+
+### B. 自动化测试与构建（最终通过）
+
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 后端全量 `mvn -B test` | **92 tests / 26 类，0 failures/errors/skipped，BUILD SUCCESS，52.771s**。为低内存主机限制 Maven/fork 堆后成功；先前 fork 崩于 `insufficient memory ... Native memory allocation (malloc) failed` 属验证环境 OOM，不是业务失败。 | `logs\verification\backend-v024-test.log` |
+| 后端打包 | `backend\target\product-warehouse-backend-0.24.0.jar` **69,293,839 B**，SHA-256 `e03463d7a74aeb9e2d4dff7325e134fd7b8fd5a8308a61d22f6c65030a787610`；exit0 | `logs\verification\backend-v024-package.log` |
+| 前端 `pnpm.cmd run build` | exit0，**1759 modules transformed，built in 8.20s**，仅既有大 chunk 提示 | `logs\verification\frontend-v024-build.log` |
+| `scripts\test-runtime-config.ps1` | **PASS: 65 assertions**，exit0（既有随机密钥/端口/CORS 等） | `logs\verification\v024-test-runtime-config.ps1.log` |
+| `scripts\test-runtime-setup.ps1` | **Runtime setup tests passed: 27**，exit0。新增断言覆盖：WSL 安装后需重启→3010且不误报失败；已就绪 Desktop 安装后连接 CLI 环境；all-users/自定义 Desktop 发现；显式 CLI 优先级；缺失/修复回退；不可用自定义引擎 exit1且不改宿主；重启续接与 UAC 取消。 | `logs\verification\v024-test-runtime-setup.ps1.log` |
+| `scripts\test-runtime-docker-config.ps1` | **Runtime Docker CLI discovery tests passed: 13**，exit0。PATH 去重/大小写/空项/引号、per-user、Desktop 私有资源目录、插件扩展保留、显式 CLI 权威。 | `logs\verification\v024-test-runtime-docker-config.ps1.log` |
+| 安装包构建 | exit0；`dist\installer\ProductWarehouse-Setup-0.24.0.exe` **118,812,645 B**；SHA-256 `ee3bd83cc17a7880cb29397e321b6f83aa28ecd6d02701ec4cd7150d6018c8ec`；`.sha256`/manifest一致；manifest version0.24.0、stagedPayloadBytes226,481,525、builtAtUtc `2026-12-31T08:48:54.2409431Z`；退出码表 ready0/restartRequired3010/failed1/elevationCancelled5 | manifest、`.sha256`、7z 包内容核对 |
+
+### C. 安装包内容与本机覆盖实测
+
+1. **打包内容**：用 7-Zip 解出安装包 221 文件；其中 `scripts\setup-runtime.ps1`、`scripts\one-click-start.ps1`、`scripts\runtime-config.ps1`、`README-INSTALL.txt`、`app\product-warehouse-backend-0.24.0.jar` 的 SHA-256 分别与刚通过测试的交付源文件相同；嵌入 `frontend\dist` 的 30 个文件与 `frontend\dist` 哈希零差异，编译 JS 中 `v0.24.0` 4 处、`v0.23.0` 0处。旧 0.23.0 JAR 不在包中，自带 Node/JRE 与官方启动器仍在。
+2. **标准 NSIS 静默覆盖**：2026-12-31 16:50 从同哈希短路径副本 `E:\PWSetup-v024-test.exe` 执行 `/S /D=E:\ProductWarehouse`，退出码 **0，约20.5秒**（原安装目录是已停止的 v0.23.0，之前保留的真实健康 Docker 自定义引擎仍运行）。测试副本已删除。安装阶段新 `setup-runtime.ps1` 日志：`16:50:13 mode=ensure, admin=False` → `16:50:18 Plan: Ready; actions: none` → `Host runtime is ready. No change needed.`；注册表 HKCU `Version=0.24.0`、`HostRuntimeReady=1`、`HostRuntimePendingRestart=0`、`HostRuntimePreparedVersion=0.24.0`。
+3. **保留与启动**：安装根 `.env` 升级前后 SHA-256 均 `b070ec35c0642095cf72e10eb2a8f1d04057966ab34fd287050fd7aff461a2d8`；PostgreSQL/Redis 仍 running healthy，原有专属卷保留。安装后 `VERSION=0.24.0`、`app` 中唯一新 JAR。执行安装根官方 `ProductWarehouse.exe` 后 `launcher.log`：`16:50:29 Checking ...` → `16:50:33 Host runtime preparation reports Docker and Compose v2 ready.` → **`16:50:44 READY v0.24.0: http://127.0.0.1:5173/ (backend 11484, frontend 19404)`**；进程来自安装根 `runtime\jre\bin\java.exe` / `runtime\node\node.exe`；HTTP health=200 `{"status":"UP"}`，info=200 `app.version=0.24.0`，前端=200 标题产品仓库；安装目录脚本/README 哈希与源一致。安装版当前本地保持运行。
+4. **边界**：本机原本已有健康 WSL/自定义 Docker，实测的是“已就绪宿主上的安装/CLI 集成与启动”；没有删除系统功能、没有在本次全新 Windows 上运行真实 UAC/DISM/WSL 下载/Docker Desktop 安装/实际重启，也没有用户机的日志/远程操作。用户目标机仍报错时，需保存并查看安装根 `logs\setup-runtime.log`（新版含每个步骤/阻塞原因与 CLI 发现结果），在管理员 PowerShell 运行 `scripts\setup-runtime.ps1 -CheckOnly`，不要先删除 `.env`/数据卷。
+5. **文档与 Git**：三份用户说明同步 **28,755 B，SHA-256 `1cc7fb7508a6ddbbae32fc093fa46cae6f6e9ad5614e330d957eaf2001715100`**；README、HANDOFF、INSTALLER、PRODUCT_SUMMARY、GITHUB_RELEASES 顶部已更新 v0.24.0；仅本地提交，不推送 GitHub、不创建 Release。
+
+## 历史记录：v0.23.0 数据库自动配置与端口自动选择
 
 ### A. 变更与边界
 

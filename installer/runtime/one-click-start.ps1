@@ -45,6 +45,8 @@ function Update-SessionPath {
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $env:Path = "$machinePath;$userPath"
+    $plugins = [Environment]::GetEnvironmentVariable('DOCKER_CLI_PLUGINS_EXTRA_DIRS', 'User')
+    if ($plugins) { $env:DOCKER_CLI_PLUGINS_EXTRA_DIRS = $plugins }
 }
 
 function New-RandomHex {
@@ -207,18 +209,18 @@ function Test-RuntimeReady {
 }
 
 function Resolve-DockerPath {
-    $candidate = Get-Command 'docker.exe' -ErrorAction SilentlyContinue
-    if ($candidate) { return $candidate.Source }
-    $candidate = Get-Command 'docker.cmd' -ErrorAction SilentlyContinue
-    if ($candidate) { return $candidate.Source }
-    $candidate = Get-Command 'docker' -ErrorAction SilentlyContinue
-    if ($candidate) { return $candidate.Source }
-    foreach ($path in @(
-        (Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin\docker.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Docker\Docker\resources\bin\docker.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin\docker.exe')
-    )) { if (Test-Path -LiteralPath $path) { return $path } }
-    return $null
+    $resolved = Resolve-RuntimeDockerCli
+    if (-not $resolved) { return $null }
+    # Refresh this launcher process from the installed Desktop layout even when
+    # it inherited a PATH from before Docker Desktop was installed. This makes
+    # the docker-desktop CLI plugin and Compose discoverable by child processes.
+    try {
+        $desktop = Get-RuntimeDockerDesktopExecutable
+        $plugin = Find-RuntimeDockerDesktopPlugin -DesktopPath $desktop -DockerCli $resolved
+        Set-RuntimeDockerCliEnvironment -DockerCli $resolved -DockerDesktop $desktop -PluginDirectory $plugin | Out-Null
+    }
+    catch { }
+    return $resolved
 }
 
 function Invoke-DockerQuiet {

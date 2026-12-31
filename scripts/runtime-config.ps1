@@ -314,3 +314,256 @@ function Get-RuntimeOwnedPublishedPorts {
         return @($ports.ToArray() | Sort-Object -Unique)
     } catch { return @() } finally { $ErrorActionPreference = $old }
 }
+
+# v0.24.0: shared Docker Desktop discovery and CLI environment helpers.
+# Docker Desktop installs per-user by default, and the CLI/plugin folders vary
+# by release. Keep discovery in one place so first-install setup and every
+# launcher agree, including when the process inherited an old PATH.
+function Merge-RuntimePathList {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Current = '',
+        [AllowNull()][string[]]$Entries = @(),
+        [string]$Separator = ';'
+    )
+    $items = New-Object 'System.Collections.Generic.List[string]'
+    $all = @()
+    if ($Current) { $all += @($Current.Split([char]$Separator)) }
+    if ($Entries) { $all += @($Entries) }
+    foreach ($raw in $all) {
+        if ($null -eq $raw) { continue }
+        $value = ([string]$raw).Trim().Trim('"')
+        if (-not $value) { continue }
+        $normalized = $value.TrimEnd('\', '/')
+        $duplicate = $false
+        foreach ($existing in $items) {
+            if ($existing.TrimEnd('\', '/') -ieq $normalized) { $duplicate = $true; break }
+        }
+        if (-not $duplicate) { $items.Add($value) }
+    }
+    return ($items -join $Separator)
+}
+
+function Get-RuntimeDockerDesktopExecutable {
+    param(
+        [AllowEmptyString()][string]$Preferred = '',
+        [AllowNull()][string[]]$SearchRoots = @(),
+        [switch]$SkipRegistry
+    )
+    if ($Preferred) {
+        if (Test-Path -LiteralPath $Preferred -PathType Leaf) {
+            return [IO.Path]::GetFullPath($Preferred)
+        }
+        return ''
+    }
+    $roots = New-Object 'System.Collections.Generic.List[string]'
+    if ($SearchRoots -and @($SearchRoots).Count -gt 0) {
+        foreach ($root in @($SearchRoots)) {
+            if ($root -and -not $roots.Contains([string]$root)) { $roots.Add([string]$root) }
+        }
+    }
+    else {
+        foreach ($root in @(
+            $env:ProgramFiles,
+            $env:ProgramW6432,
+            $env:LOCALAPPDATA
+        )) {
+            if ($root -and -not $roots.Contains([string]$root)) { $roots.Add([string]$root) }
+        }
+    }
+    $candidates = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($root in $roots) {
+        foreach ($relative in @(
+            'Docker\Docker\Docker Desktop.exe',
+            'Programs\DockerDesktop\Docker Desktop.exe',
+            'DockerDesktop\Docker Desktop.exe'
+        )) { $candidates.Add((Join-Path $root $relative)) }
+    }
+    if (-not $SkipRegistry) {
+        foreach ($pattern in @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        )) {
+            try {
+                $entries = @(Get-ItemProperty -Path $pattern -ErrorAction SilentlyContinue |
+                    Where-Object {
+                        $_.PSObject.Properties['DisplayName'] -and
+                        ([string]$_.DisplayName -match '^Docker Desktop')
+                    })
+                foreach ($entry in $entries) {
+                    $iconProperty = $entry.PSObject.Properties['DisplayIcon']
+                    if ($iconProperty -and $iconProperty.Value) {
+                        $rawIcon = [string]$iconProperty.Value
+                        $icon = if ($rawIcon -match '^\s*"([^"]+)"') { $Matches[1] } else { ($rawIcon -split ',')[0].Trim() }
+                        if ($icon -match '\.exe$') { $candidates.Add($icon) }
+                        elseif ($icon) { $candidates.Add((Join-Path $icon 'Docker Desktop.exe')) }
+                    }
+                    $locationProperty = $entry.PSObject.Properties['InstallLocation']
+                    if ($locationProperty -and $locationProperty.Value) {
+                        $candidates.Add((Join-Path ([string]$locationProperty.Value) 'Docker Desktop.exe'))
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+    foreach ($path in $candidates) {
+        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+            return [IO.Path]::GetFullPath($path)
+        }
+    }
+    return ''
+}
+
+function Get-RuntimeDockerCliCandidates {
+    param([AllowEmptyString()][string]$DesktopPath = '')
+    $candidates = New-Object 'System.Collections.Generic.List[string]'
+    if ($DesktopPath) {
+        $desktopDir = Split-Path -Parent $DesktopPath
+        foreach ($relative in @('resources\bin\docker.exe', 'bin\docker.exe')) {
+            $candidates.Add((Join-Path $desktopDir $relative))
+        }
+    }
+    foreach ($root in @($env:ProgramFiles, $env:ProgramW6432)) {
+        if ($root) {
+            $candidates.Add((Join-Path $root 'Docker\Docker\resources\bin\docker.exe'))
+            $candidates.Add((Join-Path $root 'Docker\resources\bin\docker.exe'))
+            $candidates.Add((Join-Path $root 'Docker\cli-bin\docker.exe'))
+        }
+    }
+    if ($env:LOCALAPPDATA) {
+        foreach ($relative in @(
+            'Docker\Docker\resources\bin\docker.exe',
+            'Programs\DockerDesktop\resources\bin\docker.exe',
+            'Programs\DockerDesktop\bin\docker.exe',
+            'Programs\Docker\Docker\resources\bin\docker.exe',
+            'Docker\cli-bin\docker.exe'
+        )) { $candidates.Add((Join-Path $env:LOCALAPPDATA $relative)) }
+    }
+    if ($env:USERPROFILE) { $candidates.Add((Join-Path $env:USERPROFILE '.docker\bin\docker.exe')) }
+    if ($env:ProgramData) { $candidates.Add((Join-Path $env:ProgramData 'Docker\Docker\resources\bin\docker.exe')) }
+    return @($candidates)
+}
+
+function Resolve-RuntimeDockerCli {
+    param(
+        [AllowEmptyString()][string]$Preferred = '',
+        [AllowEmptyString()][string]$DesktopPath = '',
+        [switch]$SkipRegistry
+    )
+    if ($Preferred) {
+        if (Test-Path -LiteralPath $Preferred -PathType Leaf) { return [IO.Path]::GetFullPath($Preferred) }
+        $explicit = Get-Command $Preferred -ErrorAction SilentlyContinue
+        if ($explicit -and $explicit.Source) { return [string]$explicit.Source }
+        return ''
+    }
+    if (-not $DesktopPath -and -not $SkipRegistry) {
+        $DesktopPath = Get-RuntimeDockerDesktopExecutable
+    }
+    if ($DesktopPath) {
+        foreach ($path in @(Get-RuntimeDockerCliCandidates -DesktopPath $DesktopPath)) {
+            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { return [IO.Path]::GetFullPath($path) }
+        }
+    }
+    foreach ($name in @('docker.exe', 'docker.cmd', 'docker')) {
+        $candidate = Get-Command $name -ErrorAction SilentlyContinue
+        if ($candidate -and $candidate.Source) { return [string]$candidate.Source }
+    }
+    foreach ($path in @(Get-RuntimeDockerCliCandidates)) {
+        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { return [IO.Path]::GetFullPath($path) }
+    }
+    return ''
+}
+
+function Find-RuntimeDockerDesktopPlugin {
+    param(
+        [AllowEmptyString()][string]$DesktopPath = '',
+        [AllowEmptyString()][string]$DockerCli = ''
+    )
+    $candidates = New-Object 'System.Collections.Generic.List[string]'
+    if ($DesktopPath) {
+        $desktopDir = Split-Path -Parent $DesktopPath
+        foreach ($relative in @('cli-plugins', 'resources\cli-plugins', 'resources\bin\cli-plugins', 'bin\cli-plugins')) {
+            $candidates.Add((Join-Path $desktopDir $relative))
+        }
+        $parent = Split-Path -Parent $desktopDir
+        if ($parent) { $candidates.Add((Join-Path $parent 'cli-plugins')) }
+    }
+    if ($DockerCli) {
+        $bin = Split-Path -Parent $DockerCli
+        $candidates.Add((Join-Path $bin 'cli-plugins'))
+        $parent = Split-Path -Parent $bin
+        if ($parent) {
+            $candidates.Add((Join-Path $parent 'cli-plugins'))
+            $candidates.Add((Join-Path $parent 'plugins'))
+        }
+    }
+    if ($env:ProgramFiles) { $candidates.Add((Join-Path $env:ProgramFiles 'Docker\cli-plugins')) }
+    if ($env:LOCALAPPDATA) {
+        foreach ($relative in @('Programs\DockerDesktop\resources\cli-plugins', 'Docker\cli-plugins', 'Docker\Docker\resources\cli-plugins')) {
+            $candidates.Add((Join-Path $env:LOCALAPPDATA $relative))
+        }
+    }
+    if ($env:USERPROFILE) { $candidates.Add((Join-Path $env:USERPROFILE '.docker\cli-plugins')) }
+    if ($env:ProgramData) { $candidates.Add((Join-Path $env:ProgramData 'Docker\cli-plugins')) }
+    if ($env:DOCKER_CLI_PLUGINS_EXTRA_DIRS) {
+        foreach ($entry in @($env:DOCKER_CLI_PLUGINS_EXTRA_DIRS -split ';')) {
+            if ($entry.Trim()) { $candidates.Add($entry.Trim()) }
+        }
+    }
+    foreach ($dir in $candidates) {
+        if ($dir -and (Test-Path -LiteralPath $dir -PathType Container)) {
+            $plugin = Get-ChildItem -LiteralPath $dir -Filter 'docker-desktop.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($plugin) { return [IO.Path]::GetFullPath($dir) }
+        }
+    }
+    if ($DesktopPath) {
+        $root = Split-Path -Parent $DesktopPath
+        if (Test-Path -LiteralPath $root -PathType Container) {
+            $plugin = Get-ChildItem -LiteralPath $root -Filter 'docker-desktop.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($plugin) { return [IO.Path]::GetFullPath($plugin.DirectoryName) }
+        }
+    }
+    return ''
+}
+
+function Set-RuntimeDockerCliEnvironment {
+    param(
+        [Parameter(Mandatory = $true)][string]$DockerCli,
+        [AllowEmptyString()][string]$DockerDesktop = '',
+        [AllowEmptyString()][string]$PluginDirectory = '',
+        [switch]$Persist
+    )
+    $cliDir = Split-Path -Parent $DockerCli
+    if (-not $PluginDirectory) {
+        $PluginDirectory = Find-RuntimeDockerDesktopPlugin -DesktopPath $DockerDesktop -DockerCli $DockerCli
+    }
+    $oldPath = [string]$env:Path
+    $newPath = Merge-RuntimePathList -Current $oldPath -Entries @($cliDir)
+    $env:Path = $newPath
+    if ($PluginDirectory) {
+        $oldExtra = [string]$env:DOCKER_CLI_PLUGINS_EXTRA_DIRS
+        $env:DOCKER_CLI_PLUGINS_EXTRA_DIRS = Merge-RuntimePathList -Current $oldExtra -Entries @($PluginDirectory)
+    }
+    if ($Persist) {
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $mergedUserPath = Merge-RuntimePathList -Current ([string]$userPath) -Entries @($cliDir)
+        if ($mergedUserPath -ne [string]$userPath) {
+            [Environment]::SetEnvironmentVariable('Path', $mergedUserPath, 'User')
+        }
+        if ($PluginDirectory) {
+            $userExtra = [Environment]::GetEnvironmentVariable('DOCKER_CLI_PLUGINS_EXTRA_DIRS', 'User')
+            $mergedUserExtra = Merge-RuntimePathList -Current ([string]$userExtra) -Entries @($PluginDirectory)
+            if ($mergedUserExtra -ne [string]$userExtra) {
+                [Environment]::SetEnvironmentVariable('DOCKER_CLI_PLUGINS_EXTRA_DIRS', $mergedUserExtra, 'User')
+            }
+        }
+    }
+    return [pscustomobject]@{
+        DockerCli = $DockerCli
+        CliDirectory = $cliDir
+        DockerDesktop = $DockerDesktop
+        PluginDirectory = $PluginDirectory
+        PathChanged = ($newPath -ne $oldPath)
+    }
+}

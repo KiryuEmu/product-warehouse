@@ -1,19 +1,21 @@
-# Windows 安装包（v0.23.0）
+# Windows 安装包（v0.24.0）
 
-> **v0.22.0 首次安装运行环境准备（2026-12-31，历史；其流程继续随 v0.23.0 发包）**：安装程序在安装文件后自动执行随包 `scripts\setup-runtime.ps1 -EnsureReady -AcceptDockerLicense`，准备虚拟机相关 Windows 功能、WSL 2 与 Docker Desktop；已有健康 Docker+Compose 直接复用，不覆盖已有自定义 daemon。NSIS 通过 `HostRuntimeReady`、`HostRuntimePendingRestart`、`HostRuntimePreparedVersion` 传递状态，图形启动器每次前置检查并可在重启后续接；`/SKIPRUNTIME` 仅测试逃生。新包 `dist\installer\ProductWarehouse-Setup-0.22.0.exe` **118,816,978B / SHA-256 dd461d5399c476ff3ee090ce0f2ba905091d0386e594ef37ca62e6425300720b**；本机用原包短路径副本 `/S` 覆盖 exit0，已有健康宿主准备脚本真实返回0、桌面快捷方式启动后 `READY v0.22.0`、健康UP、info 0.22.0，`.env`/数据库卷保留（见 [VERIFICATION.md](VERIFICATION.md) 顶部）。**新机上的真实 UAC、DISM、WSL 更新、Docker Desktop 下载安装与重启续接未实机验收，仅 mock/编排23项通过；不是所有全新机均已实测。** 下文 §1–§6 为 v0.21.1 当时构建、安装与旧版验收记录，路径/哈希/产物版本以本节和 VERIFICATION 顶部为准。
-> **v0.23.0 数据库自动配置与端口自动选择（2026-12-31，当前）**：源码版与安装版启动器共用 `scripts\runtime-config.ps1`；首次缺失 `.env` 时随机生成 PostgreSQL/DB、Redis、JWT、微信凭据密钥，已有配置和密钥不轮换。启动时自动检测端口占用/无效/角色重复/自有容器端口；本项目 PG/Redis 容器可复用，不重建数据卷；同步本机 `DB_URL`、`APP_CORS_ALLOWED_ORIGINS`、`VITE_PROXY_TARGET`，日志写明实际端口。v0.22.0 的首次安装环境准备（虚拟化/WSL2/Docker Desktop 或复用健康引擎，重启续接）继续保留，`/SKIPRUNTIME` 仍仅测试逃生。新包 `dist\installer\ProductWarehouse-Setup-0.23.0.exe` **118,808,419 B / SHA-256 270c1d54cb6ae37fc5e19d140475c48e4a85fd46a2a09c1d06683c18ac365c70**；本机原包副本标准 NSIS `/S /D=E:\ProductWarehouse` 覆盖 v0.22.0 exit0；源码与安装版均真实验证占用自动改端口，安装版最终恢复默认 `READY v0.23.0`、health/info/前端200，数据库容器及 `.env` 保留。详见 [VERIFICATION.md](VERIFICATION.md) 顶部；下方 §1–§6 的旧哈希/端口/验收细节为历史基线，当前交付以本节和顶部表格为准。新机上的真实 UAC、DISM、WSL 更新、Docker Desktop 下载安装与重启续接仍未实机验收。
+> **v0.24.0 首次安装自动准备修复与 Docker Desktop CLI（2026-12-31，当前交付；仅本地未推送）**：针对目标 Windows 机器此前提示“程序文件已安装，但运行环境准备未完成（退出码1）”，安装准备脚本在启用功能/WSL 安装后需要重启时保留进度并返回 `3010`，向导明确提示；重启后再次双击桌面「产品仓库」或重跑安装向导可从未完成步骤续接，不再误报失败。取消 UAC 仍返回 `5`，真实失败仍返回 `1` 并写日志。安装或发现 Docker Desktop 后自动定位 `docker.exe` 与 CLI 插件（当前用户/所有用户/自定义目录；尊重已有 `DOCKER_CLI_PATH` / `DOCKER_CLI_PLUGINS_EXTRA_DIRS`），接入当前用户 `PATH` 与当前进程；Desktop 已装但 CLI 缺失时可确认许可后自动修复，已有健康兼容引擎直接复用不覆盖。逻辑位于 `scripts\runtime-config.ps1`、`installer/runtime/setup-runtime.ps1` 与两份 `one-click-start.ps1`，两份一键脚本保持 UTF-8 BOM。新包 `dist\installer\ProductWarehouse-Setup-0.24.0.exe` **118,812,645 B / SHA-256 `ee3bd83cc17a7880cb29397e321b6f83aa28ecd6d02701ec4cd7150d6018c8ec`**。本机已就绪宿主实测标准 NSIS `/S` 覆盖 v0.23.0 exit0（20.5s），安装阶段真实运行新准备脚本并返回就绪；`.env` 哈希和 PG/Redis 专属卷保留；从安装根启动 `READY v0.24.0`，health=UP、info=0.24.0、前端200。**用户目标全新机上的 UAC/DISM/WSL 下载、Docker Desktop 下载安装及真实重启续接未实机复验**，已由 65+27+13 项脚本测试、后端92 tests及包内容核对覆盖；目标机失败请提供安装根 `logs\setup-runtime.log` 并先执行 `scripts\setup-runtime.ps1 -CheckOnly`。详见 [VERIFICATION.md](VERIFICATION.md) 顶部。
+
+> **v0.22.0 首次安装运行环境准备（2026-12-31，历史记录）**：安装程序在安装文件后自动执行随包 `scripts\setup-runtime.ps1 -EnsureReady -AcceptDockerLicense`，准备虚拟机相关 Windows 功能、WSL 2 与 Docker Desktop；已有健康 Docker+Compose 直接复用，不覆盖已有自定义 daemon。NSIS 通过 `HostRuntimeReady`、`HostRuntimePendingRestart`、`HostRuntimePreparedVersion` 传递状态，图形启动器每次前置检查并可在重启后续接；`/SKIPRUNTIME` 仅测试逃生。v0.24.0 已修复该流程的待重启误报与 CLI 环境配置，以最上方段落为准。
+> **v0.23.0 数据库自动配置与端口自动选择（2026-12-31，历史记录）**：源码版与安装版启动器共用 `scripts\runtime-config.ps1`；首次缺失 `.env` 时随机生成 PostgreSQL/DB、Redis、JWT、微信凭据密钥，已有配置和密钥不轮换。启动时自动检测端口占用/无效/角色重复/自有容器端口；本项目 PG/Redis 容器可复用，不重建数据卷；同步本机 `DB_URL`、`APP_CORS_ALLOWED_ORIGINS`、`VITE_PROXY_TARGET`，日志写明实际端口。v0.24.0 继续保留。
 
 
-本文说明产品仓库管理系统的 Windows 安装版如何构建、安装、升级、排障与卸载。当前交付包为 **v0.23.0**（数据库自动配置与端口自动选择，2026-12-31；保留 v0.22.0 首次安装运行环境准备与 v0.21.1 无控制台启动器修复；业务基线 v0.21.0 单管理员 admin/123456、去快捷登录、用户修改/删除、列表与复制本地能力）。本机 `E:\ProductWarehouse` 已从 v0.22.0 由官方 v0.23.0 安装包标准 NSIS 静默覆盖，退出码0；实际验证桌面程序自带 JRE/Node、端口占用自动回退、恢复默认后健康UP与 info 0.23.0，`.env`/数据库卷/日志保留。交互向导重测、卸载/重装及安装版内整轮业务交互验收未重做，§6 整轮交互记录仍属于 **v0.17.0**。口径以 [README](../README.md)、[USER_GUIDE](USER_GUIDE.md)、[PRODUCT_SUMMARY](PRODUCT_SUMMARY.md) 和 [VERIFICATION](VERIFICATION.md) 顶部为准。
+本文说明产品仓库管理系统的 Windows 安装版如何构建、安装、升级、排障与卸载。当前本地交付包为 **v0.24.0**（首次安装自动准备修复、Docker Desktop CLI 自动配置；保留 v0.23.0 数据库随机配置与端口自动选择、v0.22.0 环境准备与 v0.21.1 启动器修复；业务基线 v0.21.0）。本机 `E:\ProductWarehouse` 已由官方 v0.24.0 安装包标准 NSIS `/S` 从 v0.23.0 覆盖，退出码0；安装阶段运行新准备脚本返回就绪，启动日志 `READY v0.24.0`，自带 JRE/Node，健康 UP、info 0.24.0、前端200，`.env`、数据库卷、日志保留。全新机 UAC/DISM/WSL/Docker 安装与真实重启未在本机实机复验；§6 整轮交互记录仍属于 v0.17.0。口径以 [README](../README.md)、[USER_GUIDE](USER_GUIDE.md)、[PRODUCT_SUMMARY](PRODUCT_SUMMARY.md) 和 [VERIFICATION](VERIFICATION.md) 顶部为准。
 
 ## 1. 交付物
 
 | 项目 | 值 |
 | --- | --- |
-| 安装包 | `dist/installer/ProductWarehouse-Setup-0.23.0.exe` |
-| 大小 | **118,808,419 字节（约 113.3 MiB）** |
-| SHA-256 | `270c1d54cb6ae37fc5e19d140475c48e4a85fd46a2a09c1d06683c18ac365c70` |
-| 清单/校验文件 | `dist/installer/ProductWarehouse-Setup-manifest.json`（version 0.23.0）、`dist/installer/ProductWarehouse-Setup-0.23.0.exe.sha256` |
+| 安装包 | `dist/installer/ProductWarehouse-Setup-0.24.0.exe` |
+| 大小 | **118,812,645 字节（约 113.3 MiB）** |
+| SHA-256 | `ee3bd83cc17a7880cb29397e321b6f83aa28ecd6d02701ec4cd7150d6018c8ec` |
+| 清单/校验文件 | `dist/installer/ProductWarehouse-Setup-manifest.json`（version 0.24.0）、`dist/installer/ProductWarehouse-Setup-0.24.0.exe.sha256` |
 | 平台 | Windows 10/11 x64，当前用户安装，不要求管理员权限 |
 | 内置运行时 | 后端 jar、Web 前端 dist、jlink Java 21 JRE、Node.js 运行时、启动/卸载脚本、微信快手小程序窗口 UIA 助手（`app\tools\wechat-kuaishou-reader\`） |
 | 旁置交付（同目录，不打进 NSIS） | `产品仓库管理系统使用说明.md`（= docs/USER_GUIDE.md）、`mdview-setup-2.0.45.exe`（官网社区版安装包，2,031,400 B，实际 SHA-256 bc785a…53433，官网公示哈希不一致；见 `mdview-installer-source.json`）、对应 `.sha256`；mdview 未签名且未被本任务运行/安装 |
@@ -22,13 +24,13 @@
 
 ### 前置条件
 
-- 已安装并可使用 **Docker Desktop**，或带有 Compose v2 的兼容 Docker daemon；`docker ps` 应可正常执行。
+- 首选 Windows 10/11 x64、固件虚拟化已开启，并允许一次管理员 UAC。正常运行需 **Docker Desktop**（或带有 Compose v2 的兼容 Docker daemon）及 WSL 2；缺失时安装向导/续接流程会自动准备（需网络、可重启），也可以手工预装。`docker ps` 应可正常执行。
 - 首次启动需 Docker 能拉取 `postgres:16-alpine` 与 `redis:7-alpine`；拉取需要网络，之后可离线使用镜像。
 - 目标机**无需**另装 Java、Node.js、Maven 或 pnpm。安装包不包含也不读取开发目录 `.env`，不打包测试库或测试 Goods。
 
 ## 2. 安装、启动与停止
 
-1. 运行 `ProductWarehouse-Setup-0.21.1.exe`（v0.21.0、v0.20.0、v0.19.0、v0.18.0、v0.17.1、v0.17.0 安装包仍保留在同目录作归档），按向导安装。默认目录 `%LOCALAPPDATA%\Programs\ProductWarehouse`，可用安装向导改到其他目录；静默安装示例见 §5。若遇到“无法打开要写入的文件…ProductWarehouse.exe”或 TEMP 写入提示，先核对哈希、退出占用程序并让 TEMP/目标目录可由当前用户写入；本机排障见 §5.4。
+1. 运行 `ProductWarehouse-Setup-0.24.0.exe`（旧版安装包仍在同目录作归档），按向导安装。默认目录 `%LOCALAPPDATA%\Programs\ProductWarehouse`，可用安装向导改到其他目录；静默安装示例见 §5。若遇到“无法打开要写入的文件…ProductWarehouse.exe”或 TEMP 写入提示，先核对哈希、退出占用程序并让 TEMP/目标目录可由当前用户写入；本机排障见 §5.4。**首次安装续接与 Docker Desktop CLI 自动配置见文首 v0.24.0 段。**
 2. 从桌面快捷方式或开始菜单启动「产品仓库」。启动器会初始化本安装专属 `.env`（随机数据库/Redis 密码、JWT 密钥、凭据加密密钥）、启动私有 PostgreSQL/Redis、后端与前端反向代理网关。
 3. 默认访问 <http://127.0.0.1:5173/>；实际端口以安装目录 `.env` 和 `logs\launcher.log` 为准。端口及配置可在首次启动前编辑 `.env`。
 4. 开始菜单「停止服务」只停止 Java/Node，保留数据库和 Redis 容器供下次快速启动。

@@ -1,6 +1,6 @@
-# 产品仓库管理系统使用说明（v0.23.0）
+# 产品仓库管理系统使用说明（v0.24.0）
 
-> 适用版本：v0.23.0（2026-12-31）。本说明与安装包同目录的 Markdown 副本内容一致，可直接用 mdview 打开。v0.23.0 新增数据库首次配置与端口自动选择：首次启动自动生成数据库、Redis、JWT 与微信凭据的随机密钥；默认或已配置端口被其他程序占用时自动改用空闲端口，并同步数据库连接、跨域来源与前端代理。v0.23.0 的首次安装运行环境准备（虚拟化、WSL 2、Docker Desktop/Compose，支持重启后续接）继续保留；业务功能沿用 v0.21.0 基线。
+> 适用版本：v0.24.0（2026-12-31）。本说明与安装包同目录的 Markdown 副本内容一致，可直接用 mdview 打开。v0.24.0 修复并完善首次安装的运行环境自动准备：需要重启时保留进度并返回“待重启”，重启后再打开「产品仓库」即可继续；自动定位并修复 Docker Desktop CLI，将 `docker.exe`、CLI 插件目录接入当前进程和当前用户环境，新终端可直接使用 `docker` 与 `docker compose`。v0.23.0 的数据库首次随机配置与端口自动选择继续保留；业务功能沿用 v0.21.0 基线。
 > 系统地址：<http://127.0.0.1:5173/>（本机默认）；后端接口：<http://127.0.0.1:8080/>。
 
 ## 1. 快速开始与登录
@@ -241,12 +241,13 @@
 
 ### 6.3 安装/启动产品仓库系统
 
-- **首次安装（v0.23.0）**：双击 `ProductWarehouse-Setup-0.23.0.exe`，按向导完成文件安装后会自动进入运行环境准备。它先检查虚拟化和 Windows 功能、WSL 2、Docker 引擎与 Compose v2：已有健康引擎直接复用；缺少 Windows 功能/WSL 时会请求一次 UAC 管理员授权；没有可用引擎时从 Docker 官方获取安装包、校验其有效签名并静默安装 Docker Desktop（向导流程表示接受 Docker Desktop 许可协议）。需要重启时请重启 Windows，然后再次双击桌面「产品仓库」，启动器会继续未完成的准备，不需要重装。
-- **启动与结果**：环境就绪后从向导完成页、桌面或开始菜单打开「产品仓库」，默认访问 <http://127.0.0.1:5173/>。安装根 `logs\setup-runtime.log` 记录环境准备；`logs\launcher.log` 出现 `READY v0.23.0`、后端健康且页面可见版本即为成功。安装版自带 Java/Node，但运行数据库还需要可用的 Docker 与 Compose v2。若 UAC 被取消，未改动主机的准备步骤；重新启动应用可再次尝试。
-- **单独检查/排障**：安装根 `scripts\setup-runtime.ps1 -CheckOnly` 只检查不改动系统；`-EnsureReady` 会继续准备缺失项。安装包的静默安装默认同样执行环境准备，可在特殊测试环境用 `/SKIPRUNTIME` 跳过，仅建议已自行确保环境时使用。排障见 `logs\setup-runtime.log`、`logs\launcher.log`，以及 [INSTALLER.md](INSTALLER.md) 的首次安装章节。
-- **升级**：直接运行 v0.23.0 安装包覆盖安装到同一目录；`.env`、数据、日志、专属数据库卷保留。已有健康的 Docker/WSL 环境会被识别并直接复用，不会覆盖已有自定义引擎。若向导遇到临时文件或目标文件写入失败，先核对安装包哈希，把原包复制到简单的本地短路径（如 `E:\PWSetup-0.23.0.exe`），关闭占用安装目录的程序后重试。
+- **首次安装（v0.24.0）**：双击 `ProductWarehouse-Setup-0.24.0.exe`，按向导完成文件安装后会自动进入运行环境准备。它检查虚拟化和 Windows 功能、WSL 2、Docker 引擎与 Compose v2：已有健康引擎直接复用；缺少 Windows 功能/WSL 时请求一次 UAC 管理员授权；没有可用引擎时从 Docker 官方获取安装包、校验有效签名并静默安装 Docker Desktop（向导流程表示接受 Docker Desktop 许可协议）。若启用功能或安装运行库后 Windows 需要重启，向导会明确提示并保留进度，不再显示“运行环境准备未完成（退出码1）”。重启后双击桌面「产品仓库」，启动器会继续未完成的步骤；也可重新运行安装向导重试，均不需要重装。
+- **Docker Desktop CLI**：安装或发现 Desktop 后，启动器自动定位 `docker.exe` 与 CLI 插件目录，接入当前进程并持久化到当前用户环境；若 Desktop 已安装但 CLI 缺失，会在确认许可后自动修复。新开一个终端可直接运行 `docker version` 和 `docker compose version`；安装程序不替换 Docker Desktop，也不覆盖已有健康的兼容引擎（如本机已配置的其他 Docker 引擎）。启动 Docker Desktop 并等引擎就绪后，再启动「产品仓库」即可，详细发现/修复记录在 `logs\setup-runtime.log`。
+- **启动与结果**：环境就绪后从向导完成页、桌面或开始菜单打开「产品仓库」，默认访问 <http://127.0.0.1:5173/>。安装根 `logs\setup-runtime.log` 记录环境准备；`logs\launcher.log` 出现 `READY v0.24.0`、后端健康且页面可见版本即为成功。安装版自带 Java/Node，但运行数据库还需要可用的 Docker 与 Compose v2。若 UAC 被取消，未改动主机的准备步骤；重新启动应用可再次尝试。
+- **单独检查/排障**：安装根 `scripts\setup-runtime.ps1 -CheckOnly` 只检查不改动系统；`-EnsureReady` 会继续准备缺失项。安装包的静默安装默认同样执行环境准备，可在特殊测试环境用 `/SKIPRUNTIME` 跳过，仅建议已自行确保环境时使用。排障见 `logs\setup-runtime.log`（含 Docker Desktop CLI 发现/修复信息）、`logs\launcher.log`，以及 [INSTALLER.md](INSTALLER.md) 的首次安装章节。
+- **升级**：直接运行 v0.24.0 安装包覆盖安装到同一目录；`.env`、数据、日志、专属数据库卷保留。已有健康的 Docker/WSL 环境会被识别并直接复用，不会覆盖已有自定义引擎。若向导遇到临时文件或目标文件写入失败，先核对安装包哈希，把原包复制到简单的本地短路径（如 `E:\PWSetup-0.24.0.exe`），关闭占用安装目录的程序后重试。
 - **源码运行**：在源码目录执行 `.\一键启动.exe -NoBrowser -NoPause`，停止执行 `.\一键启动.exe -Stop -NoPause`；日志在 `logs\one-click\`。
-- **验证边界**：本机已具备 WSL 与健康 Docker，实测的是自动检查、就绪复用与编排测试；缺少功能时的 UAC 提权、Windows 功能启用、Docker Desktop 大文件下载安装和重启续接尚未在全新机器上实机验收。不要把模拟决策测试等同于每台新机安装均成功；详见 [VERIFICATION.md](VERIFICATION.md)。
+- **验证边界**：本机已具备 WSL 与健康 Docker，实测的是自动检查、就绪复用与脚本自动测试；缺少功能时的 UAC 提权、Windows 功能启用、Docker Desktop 大文件下载安装以及真实重启续接尚未在全新机器上实机验收。WSL 安装后等待重启、仅所有用户安装的 Desktop 布局、CLI 环境修复已有脚本自动测试，详见 [VERIFICATION.md](VERIFICATION.md)。
 
 ---
 
@@ -257,6 +258,7 @@
 | 打不开 <http://127.0.0.1:5173/> | 确认 Docker 已启动；在项目目录运行 `一键启动.exe -NoBrowser -NoPause`。若是安装版，检查安装目录 `logs\`，重启应用。 |
 | 安装了 v0.21.0，双击桌面快捷方式没有页面 | v0.21.0 的图形启动器在无控制台时设置窗口标题会异常退出，日志目录可能为空。请下载并覆盖安装 **v0.21.1**，再双击「产品仓库」；不要用 `powershell.exe` 代替日常启动。若仍打不开，先看安装根 `logs\launcher.log` 是否有 `READY v0.21.1`；安装阶段报 TEMP/写入错误时，把原包复制到简单本地短路径并按 §6.3 重试。 |
 | 首次安装提示 UAC / 需要重启 / 正在准备 Docker | 关闭提示前先确认这是本安装程序的 `setup-runtime.ps1` 正在准备环境；授权由管理员在系统 UAC 窗口中确认。若提示重启，重启后再次打开桌面「产品仓库」续接。可查看 `logs\setup-runtime.log`；若 Docker 不可用，先在管理员 PowerShell 运行安装根的 `scripts\setup-runtime.ps1 -CheckOnly` 查清阻塞项。 |
+| Docker Desktop 已安装，但终端提示找不到 `docker` | v0.24.0 会在安装/启动时自动配置当前用户 CLI 环境并修复缺失命令。先打开一次 Docker Desktop 等引擎就绪，再新开终端验证 `docker version` 与 `docker compose version`；查看 `logs\setup-runtime.log` 的 CLI 发现/修复记录。仍异常时在管理员 PowerShell 运行安装根 `scripts\setup-runtime.ps1 -CheckOnly`。 |
 | 首次安装后提示虚拟化不可用或已有 Docker 引擎不可用 | 若 BIOS/UEFI 虚拟化被关闭，先启用并重启，再重新启动应用；若是自定义 Docker 引擎不可用，脚本不会覆盖它，请修复其引擎/Compose v2 后重试。不要通过删除数据目录来绕过环境错误。 |
 | 登录提示用户名或密码错误 | 初始唯一账号为 `admin`，密码 `123456`；登录页不再提供快捷登录/自动填充。旧密码 `Admin@123456` 已失效。确认没有多余空格。 |
 | 找不到其他演示账号 | v0.21.0 已清理旧演示账号，仅保留 admin；请登录后在「人员管理」按第 4 节新增。 |
