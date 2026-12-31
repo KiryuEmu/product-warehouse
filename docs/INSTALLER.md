@@ -1,4 +1,6 @@
-# Windows 安装包（v0.21.1）
+# Windows 安装包（v0.22.0）
+
+> **v0.22.0 首次安装运行环境准备（2026-12-31，当前）**：安装程序在安装文件后自动执行随包 `scripts\setup-runtime.ps1 -EnsureReady -AcceptDockerLicense`，准备虚拟机相关 Windows 功能、WSL 2 与 Docker Desktop；已有健康 Docker+Compose 直接复用，不覆盖已有自定义 daemon。NSIS 通过 `HostRuntimeReady`、`HostRuntimePendingRestart`、`HostRuntimePreparedVersion` 传递状态，图形启动器每次前置检查并可在重启后续接；`/SKIPRUNTIME` 仅测试逃生。新包 `dist\installer\ProductWarehouse-Setup-0.22.0.exe` **118,816,978B / SHA-256 dd461d5399c476ff3ee090ce0f2ba905091d0386e594ef37ca62e6425300720b**；本机用原包短路径副本 `/S` 覆盖 exit0，已有健康宿主准备脚本真实返回0、桌面快捷方式启动后 `READY v0.22.0`、健康UP、info 0.22.0，`.env`/数据库卷保留（见 [VERIFICATION.md](VERIFICATION.md) 顶部）。**新机上的真实 UAC、DISM、WSL 更新、Docker Desktop 下载安装与重启续接未实机验收，仅 mock/编排23项通过；不是所有全新机均已实测。** 下文 §1–§6 为 v0.21.1 当时构建、安装与旧版验收记录，路径/哈希/产物版本以本节和 VERIFICATION 顶部为准。
 
 本文说明产品仓库管理系统的 Windows 安装版如何构建、安装、升级、排障与卸载。当前交付包为 **v0.21.1**（2026-12-30 桌面启动热修：修复无控制台启动器设置 `Console.Title` 的异常；业务基线为 v0.21.0 单管理员 admin/123456、去快捷登录、用户修改/删除与列表/复制本地能力）。本机原安装目录已由**官方安装包的标准 NSIS `/S` 静默覆盖**（短本地路径副本，exit 0）升级，并从桌面快捷方式实际启动自带 JRE/Node、健康 UP、Chrome 可见 v0.21.1；`.env`、数据库卷与日志保留。之前交互向导写入失败的排障见 §5.4；交互向导重测、卸载/重装与安装版内全部业务交互验收仍未完成，§6 的整轮交互记录仍属于 **v0.17.0**。口径以 [README](../README.md)、[USER_GUIDE](USER_GUIDE.md) 和 [VERIFICATION](VERIFICATION.md) 为准。
 

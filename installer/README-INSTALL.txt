@@ -1,43 +1,63 @@
 产品仓库管理系统 · Windows 安装版使用说明
 ============================================
 
-v0.21.1 热修：修复 v0.21.0 安装版图形启动器从桌面或开始菜单打开时，因无控制台
-却设置 Console.Title 而抛 IOException、窗口没有反应的问题。v0.21.1 安装包的版本
-与本说明同步更新；新版可直接覆盖安装到原目录，账号、业务数据与日志保留。
-若旧版双击无反应且安装目录 logs 为空，请确认运行的是 ProductWarehouse-Setup-0.21.1.exe。
+版本：v0.22.0（2026-12-31）
+本版新增「首次安装运行环境准备」。安装程序会在安装程序文件后自动检查
+Windows 虚拟化、WSL 2 与 Docker Compose，并在需要时请求一次管理员授权完成准备。
 
-一、环境要求
-------------
-1. Windows 10/11 x64。
-2. Docker Desktop（或带有 Compose v2 的 Docker daemon）。安装版自带 Java 运行时与 Node 运行时，
-   不需要另装 Java、Node.js、Maven 或 pnpm。
-3. 首次启动需要 Docker 能够拉取 postgres:16-alpine 与 redis:7-alpine；之后可离线启动。
-
-二、安装、启动与默认地址
+一、首次安装向导（推荐）
 ------------------------
-1. 运行 ProductWarehouse-Setup-<版本>.exe。默认安装到当前用户目录
-   %LOCALAPPDATA%\Programs\ProductWarehouse，不要求管理员权限。
-2. 确认 Docker Desktop 已启动，然后从桌面快捷方式或开始菜单打开“产品仓库”。
-   也可以用开始菜单里的“停止服务”停止 Java/Node 后台进程；数据库与 Redis 容器默认保持运行。
-3. 默认访问地址 http://127.0.0.1:5173/ 。安装首次启动会在 logs\launcher.log 写出实际地址。
-4. 全新演示库只保留管理员账号：用户名 admin，初始密码 123456。
-   登录页不再提供演示账号快捷登录；请不要把本机端口暴露到不可信网络。
-   如需新增人员，请由管理员登录后在「人员管理」按层级创建，并按需编辑/停用/删除。
+1. 双击 ProductWarehouse-Setup-0.22.0.exe，按向导选安装目录（默认当前用户目录，
+   安装程序文件本身不需要管理员权限）。
+2. 复制完程序文件后，安装程序自动运行随包的 scripts\setup-runtime.ps1 -EnsureReady，
+   检查虚拟化固件/Windows 可选功能、WSL 与 Docker 引擎：
+   · 已有健康的 Docker + Compose v2（包括已有的兼容引擎）：直接复用，不重装。
+   · 缺少「虚拟机平台」或「适用于 Linux 的 Windows 子系统」：请求管理员授权后启用。
+   · WSL 未就绪：请求管理员授权后执行 wsl --install --no-distribution 或更新。
+   · 未安装 Docker Desktop：确认没有可复用的健康引擎后，从 Docker 官方下载安装包，
+     校验有效 Authenticode 签名（且签名者含 Docker），静默安装并启用 WSL 2 后端。
+     此流程表示接受 Docker Desktop 的许可协议；许可文本以 Docker 官方为准。
+3. 如需重启 Windows，向导会说明：请在重启后双击桌面「产品仓库」。启动器会发现
+   PendingRestart 状态并继续环境准备，不需要重新安装应用。
+4. 出现 UAC 提示时请由管理员确认。取消授权只表示未改动主机，稍后重新启动应用即可再试。
+5. 环境就绪后，向导的完成页可直接启动「产品仓库」；也可稍后双击桌面快捷方式。
+   默认访问地址 http://127.0.0.1:5173/ 。首次启动会生成配置、初始化数据库并拉取镜像。
+6. 全新演示库只保留管理员账号：用户名 admin，初始密码 123456。登录页没有演示账号
+   快捷登录；请不要把本机端口暴露到不可信网络。
+
+注意：安装包自带 Java、Node 与应用程序，不需要另装 Java、Node.js、Maven 或 pnpm。
+但准备阶段可能访问 Windows Update、Microsoft Store/WSL 更新源或 Docker 下载源；
+业务首次启动需要能拉取 postgres:16-alpine、redis:7-alpine，之后可离线启动。
+
+二、安装后启动、停止与默认地址
+------------------------------
+桌面/开始菜单「产品仓库」对应安装根 ProductWarehouse.exe。正常双击即可：
+它会读取安装目录配置，准备/检查 Docker 环境，再启动自带 Java 与 Node。
+安装根 logs\launcher.log 记录实际地址，logs\setup-runtime.log 记录环境准备过程。
+开始菜单「停止服务」只停止 Java/Node，数据库容器默认保持运行。
+
+不要直接双击 scripts\setup-runtime.ps1 代替正常安装或启动；
+只有管理员需要单独重新检查/准备环境时，才以管理员 PowerShell 运行：
+  powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts\setup-runtime.ps1 -EnsureReady
+如需先检查而不改动系统，可用 -CheckOnly；用 -AcceptDockerLicense 可在脚本命令行
+自动接受 Docker Desktop 许可（普通安装向导已按上文流程处理）。-SkipDockerInstall
+可阻止自动安装 Docker Desktop，仅使用已有环境。
 
 三、数据、配置与升级（覆盖安装）
 --------------------------------
-安装目录中的下列内容由用户持有，卸载/升级不会随程序文件一起覆盖：
+安装目录中的下列内容由用户持有，升级不会覆盖：
   .env             首次启动生成的配置与随机密钥
   data\uploads\    本地上传/生成的图片和视频
-  data\Goods\      从公开商品页或平台搜索结果下载的素材
+  data\Goods\      下载的商品素材
   data\run\        运行中的 PID 记录
-  logs\            启动器、后端与前端日志
+  logs\            启动器、环境准备、后端与前端日志
   专属数据库卷     product-warehouse-installed 的 pgdata / redisdata（默认）
 
-升级时直接运行新版安装包，选择同一安装目录。安装程序先停止旧安装的后台服务，
-再替换程序文件、前端静态资源、运行时和启动脚本；.env、data、logs 与数据库卷保留。
-升级前仍建议备份 data\ 和专属数据卷；不要手工删除或改写 .env 中的随机密钥，
-否则已加密的微信凭据将无法解密。
+升级时直接运行新版安装包，选择同一安装目录。安装程序先停止旧安装的 Java/Node，
+再替换程序文件、前端、运行时和脚本；.env、data、logs 与数据库卷保留。
+本版向导在更新完文件后同样会检查主机环境，已有健康引擎不会被重装。
+升级前建议备份 data\ 和专属数据卷；不要删除或改写 .env 的随机密钥，否则已加密的
+微信凭据将无法解密。旧版已安装的健康环境无需重做首次安装准备。
 
 四、端口与常见配置
 ------------------
@@ -46,42 +66,46 @@ v0.21.1 热修：修复 v0.21.0 安装版图形启动器从桌面或开始菜单
   Spring API  SERVER_PORT=8080（由本机 Node 网关反向代理，无需单独开放）
   PostgreSQL  127.0.0.1:25432（POSTGRES_PORT）
   Redis       127.0.0.1:26379（REDIS_PORT）
+可在首次启动前编辑安装目录 .env 更换端口；同时同步 DB_URL、
+APP_CORS_ALLOWED_ORIGINS 等端口项。APP_COMPOSE_PROJECT_NAME 区分安装实例的容器和卷。
 
-可在首次启动前按需编辑安装目录的 .env，例如更换已占用端口；修改端口时同时同步 DB_URL、
-APP_CORS_ALLOWED_ORIGINS 与相应端口项。APP_COMPOSE_PROJECT_NAME 区分不同安装实例的
-Docker 容器和卷，请为并行安装使用不同名称。
+微信、快手、拼多多等第三方功能的真实凭据只在安装目录 .env 由管理员填写，
+不会从源码目录带入，也不会返回浏览器。未配置时相关真实写入/搜索不可用。
+密钥不要发送给他人或提交到源代码仓库。
 
-微信、快手、拼多多等第三方功能需要的真实凭据只在安装目录 .env 中由管理员填写，
-不会从源码目录 .env 带入安装包，也不会返回给浏览器。未配置时相关真实写入/搜索不可用，
-界面会明确提示。密钥不要发送给他人或提交到源代码仓库。
+五、环境准备排障
+----------------
+1. 看安装根 logs\setup-runtime.log（向导/启动器阶段）和 logs\launcher.log；
+   也可运行 scripts\setup-runtime.ps1 -CheckOnly，它不修改系统，只输出检查结果。
+2. 卡在管理员授权：需要启用 Windows 功能、更新 WSL 或安装 Docker Desktop 时会出现 UAC；
+   请确认管理员身份与当前登录会话，重新启动产品仓库或重新运行安装向导。
+3. 提示重启：重启 Windows 后再启动「产品仓库」。启动器会继续未完成的准备，无需重装。
+4. 已有自定义 Docker 引擎（非 Docker Desktop）但不可用：准备脚本不会覆盖它。
+   请先修复现有引擎及其 Compose v2，再重试；本产品只管理自己的 Compose 项目。
+5. 下载 Docker Desktop 失败或签名校验失败：脚本不会运行未通过校验的安装器。
+   可手动从 https://www.docker.com/products/docker-desktop/ 安装后重试，或在管理员
+   PowerShell 中用 -DockerInstallerPath 指定从官方获取的安装包副本。
+6. 如果虚拟化在 BIOS/UEFI 中被禁用，或机器不满足 WSL 2 要求，脚本会报告阻塞项；
+   请先启用硬件虚拟化并重启，再重试。不是所有旧机/受限系统都支持 WSL 2。
+7. 应用启动后打不开：看 logs\launcher.log 是否 READY，检查 Docker 引擎与端口占用；
+   如启动后出现“Docker daemon is not ready”，先确认 Docker 可用再重试。
+8. 停止、状态与清理（安装目录 scripts\one-click-start.ps1）：
+   -Status、-Stop、-Uninstall；-PurgeData 会删除本地数据，执行前务必确认目录与备份。
 
-五、卸载
+六、卸载
 --------
 从“设置 → 应用”或开始菜单卸载。卸载程序先停止本安装的后台进程，移除本安装的
 Compose 容器（保留数据卷），删除程序文件与快捷方式。
+保留（默认）：保留 .env、data、logs 与专属数据库卷，以后可恢复；
+彻底删除：卸载时明确选择，删除上述本地数据，不可恢复。
+静默卸载默认保留数据，/PURGEDATA=1 才删除全部业务数据。
+卸载本产品不会删除 Docker Desktop、WSL 或其他软件的容器/数据。
 
-卸载时可选择是否同时删除全部本地业务数据：
-  · 保留（默认，推荐）：保留 .env、data、logs 与专属数据库卷，便于以后恢复；
-  · 彻底删除：删除 .env、data、logs 与专属数据库卷，不可恢复。
-静默卸载 ProductWarehouse-Setup... 安装的 uninstall.exe /S 默认保留数据；
-可加 /PURGEDATA=1 明确要求同时删除全部业务数据。
-本产品不会删除其他软件或 ms-* 开发容器/数据。
-
-六、故障排查
+七、验证边界
 ------------
-1. “Docker daemon is not ready”或“Docker CLI not found”：先启动 Docker Desktop，
-   确认 docker ps 可用后重新启动；本产品只管理自己的 Compose 项目。
-2. 端口占用：按报错退出占用程序，或先修改 .env 中对应端口再启动。
-3. 无法找到日志：见安装目录 logs\launcher.log、logs\backend.out.log、
-   logs\backend.err.log、logs\frontend.out.log 与 logs\frontend.err.log。
-4. 停止、状态与清理（在安装目录执行）：
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\one-click-start.ps1 -Status
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\one-click-start.ps1 -Stop
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\one-click-start.ps1 -Uninstall
-   加 -PurgeData 会删除数据，执行前务必确认目录与备份。
-
-七、边界
---------
-这是面向单机的 Windows 安装版，默认以当前用户权限安装并只绑回环地址。
-官方平台的真实授权、价格/佣金最终结算、审核和发布等仍以对应平台为准；
-安装包不绕过登录、验证码、平台权限或审核。更多设计与接口请查看项目文档。
+本机在已具备虚拟化/WSL/健康 Docker+Compose 的环境上验证了自动检测、就绪复用与
+安装/启动脚本；缺少功能时的决策、管理员流程和重启分支有自动测试，但并非每台全新机
+的 UAC 授权、Windows 功能启用、Docker Desktop 大文件下载安装与重启续接都做过实机验证。
+实际结果以安装根 logs\setup-runtime.log 和 logs\launcher.log 为准。
+官方平台的真实授权、价格/佣金结算、审核和发布仍以对应平台为准；本安装包不绕过
+登录、验证码、平台权限或审核。更多设计与接口见项目 docs 文档。

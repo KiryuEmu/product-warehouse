@@ -18,7 +18,7 @@ RUN addgroup -S app && adduser -S -G app -h /app app \
     && chown -R app:app /app/data
 WORKDIR /app
 
-COPY --from=build --chown=app:app /build/target/product-warehouse-backend-0.21.1.jar /app/app.jar
+COPY --from=build --chown=app:app /build/target/product-warehouse-backend-0.22.0.jar /app/app.jar
 
 USER app
 EXPOSE 8080

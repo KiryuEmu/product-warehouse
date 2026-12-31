@@ -77,7 +77,7 @@ Assert-File $csc 'C# compiler'
 $launcherSource = Join-Path $root 'launcher\OneClickLauncher.cs'
 Assert-File $launcherSource 'Launcher source'
 $runtimeSource = Join-Path $root 'installer\runtime'
-foreach ($name in @('frontend-server.mjs', 'docker-compose.runtime.yml', 'one-click-start.ps1')) {
+foreach ($name in @('frontend-server.mjs', 'docker-compose.runtime.yml', 'one-click-start.ps1', 'setup-runtime.ps1')) {
     Assert-File (Join-Path $runtimeSource $name) "Runtime source $name"
 }
 
@@ -121,6 +121,7 @@ Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $stage 'runtime\node\nod
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'frontend-server.mjs') -Destination (Join-Path $stage 'server\frontend-server.mjs') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'docker-compose.runtime.yml') -Destination (Join-Path $stage 'server\docker-compose.runtime.yml') -Force
 Copy-Item -LiteralPath (Join-Path $runtimeSource 'one-click-start.ps1') -Destination (Join-Path $stage 'scripts\one-click-start.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $runtimeSource 'setup-runtime.ps1') -Destination (Join-Path $stage 'scripts\setup-runtime.ps1') -Force
 
 # 4. Launcher executable, icon embedded, with the same -NoBrowser/-Stop/-NoPause interface.
 Write-Host 'Compiling launcher executable...'
@@ -153,7 +154,9 @@ $manifest = [ordered]@{
     stagedPayloadBytes = $payloadBytes
     builtAtUtc = [DateTime]::UtcNow.ToString('o')
     architecture = 'win-x64'
-    prerequisites = 'Docker Desktop or compatible Docker daemon with Compose v2 (PostgreSQL/Redis images)'
+    prerequisites = 'First-install bootstrap prepares WSL 2 / VirtualMachinePlatform and Docker Desktop when missing; an already compatible Docker daemon with Compose v2 is reused'
+    firstInstallBootstrap = 'scripts/setup-runtime.ps1'
+    runtimeSetupExitCodes = @{ ready = 0; restartRequired = 3010; elevationCancelled = 5; failed = 1 }
 }
 $manifestPath = Join-Path $outputDir 'ProductWarehouse-Setup-manifest.json'
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))

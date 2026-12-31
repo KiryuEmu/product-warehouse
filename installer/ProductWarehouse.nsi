@@ -49,15 +49,18 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Product Warehouse"
 !define MUI_UNICON "${ICON_FILE}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "${APP_NAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "安装产品仓库管理系统到本机。$\r$\n$\r$\n安装包已包含后端程序、Web 前端、Java 运行时和 Node 运行时；还需要本机已安装并能够启动 Docker Desktop，用于运行本产品的 PostgreSQL 与 Redis。$\r$\n$\r$\n覆盖安装会保留现有配置、上传素材、Goods 目录、日志和数据库卷。"
+!define MUI_WELCOMEPAGE_TEXT "安装产品仓库管理系统到本机。$\r$\n$\r$\n安装包已包含后端程序、Web 前端、Java 运行时和 Node 运行时。安装过程会自动准备 Windows 虚拟化功能、WSL 2 与 Docker Desktop；首次准备可能需要管理员确认，启用虚拟化功能后可能需要重启 Windows。$\r$\n$\r$\n若本机已有可用的 Docker Engine（Linux 容器）与 Compose v2，会直接复用，不会覆盖。$\r$\n$\r$\n覆盖安装会保留现有配置、上传素材、Goods 目录、日志和数据库卷。"
 !define MUI_FINISHPAGE_TITLE "安装完成"
-!define MUI_FINISHPAGE_TEXT "产品仓库管理系统 ${VERSION} 已安装。$\r$\n$\r$\n请确认 Docker Desktop 正在运行，然后勾选下方选项启动程序。首次启动会生成随机密钥并初始化数据库，可能需要一分钟。$\r$\n$\r$\n默认访问地址：http://127.0.0.1:5173/$\r$\n数据目录：$INSTDIR\data"
+!define MUI_FINISHPAGE_TEXT "产品仓库管理系统 ${VERSION} 已安装，Windows 虚拟化、WSL 2 与 Docker 运行环境已就绪。$\r$\n$\r$\n勾选下方选项启动程序。首次启动会生成随机密钥并初始化数据库，可能需要一分钟。$\r$\n$\r$\n默认访问地址：http://127.0.0.1:5173/$\r$\n数据目录：$INSTDIR\data"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\ProductWarehouse.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "启动产品仓库（需 Docker Desktop 可用）"
+!define MUI_FINISHPAGE_RUN_TEXT "启动产品仓库"
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\README-INSTALL.txt"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "查看安装与运维说明"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
-!define MUI_FINISHPAGE_NOREBOOTSUPPORT
+!define MUI_FINISHPAGE_TEXT_REBOOT "Windows 虚拟化功能已启用，需要重启电脑才能继续。$\r$\n$\r$\n重启后启动产品仓库，程序会自动完成 WSL 2 与 Docker Desktop 准备并启动服务，无需重新安装。"
+!define MUI_FINISHPAGE_TEXT_REBOOTNOW "立即重启电脑"
+!define MUI_FINISHPAGE_TEXT_REBOOTLATER "稍后手动重启（重启后再启动产品仓库）"
+!define MUI_FINISHPAGE_REBOOTLATER_DEFAULT
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -70,9 +73,16 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Product Warehouse"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Var PurgeData
+Var RuntimeSetupResult
+Var SkipRuntime
 
 Function .onInit
   ; Shared-install guard is intentionally simple: per-user default avoids UAC.
+  StrCpy $SkipRuntime "0"
+  ${GetParameters} $R0
+  ${GetOptions} $R0 "/SKIPRUNTIME" $R1
+  IfErrors +2
+    StrCpy $SkipRuntime "1"
 FunctionEnd
 
 Function un.onInit
@@ -138,6 +148,48 @@ Section "产品仓库程序文件" SecCore
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" 450000
+
+  ; First-install host preparation. Exit 0 means an existing compatible
+  ; engine was reused or Docker Desktop is installed and answering. Exit 3010
+  ; means Windows must restart before WSL 2 / Docker Desktop can be finalized.
+  ; The launcher invokes the same idempotent helper again after login, so a
+  ; restart, a cancelled UAC prompt, or an offline download can be resumed.
+  StrCpy $RuntimeSetupResult "skipped"
+  ${If} $SkipRuntime == "1"
+    DetailPrint "已按 /SKIPRUNTIME 跳过虚拟机服务与 Docker Desktop 的准备。"
+  ${Else}
+    DetailPrint "正在准备 Windows 虚拟化功能、WSL 2 与 Docker 运行时（首次安装可能需要管理员确认或重启）..."
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\setup-runtime.ps1" -EnsureReady -AcceptDockerLicense -LogPath "$INSTDIR\logs\setup-runtime.log"'
+    Pop $RuntimeSetupResult
+    ${If} $RuntimeSetupResult == "0"
+      DetailPrint "运行环境准备完成：虚拟化/WSL 已就绪，Docker Engine 与 Compose v2 可用。"
+      WriteRegDWORD HKCU "Software\${APP_ID}" "HostRuntimeReady" 1
+      WriteRegDWORD HKCU "Software\${APP_ID}" "HostRuntimePendingRestart" 0
+      WriteRegStr HKCU "Software\${APP_ID}" "HostRuntimePreparedVersion" "${VERSION}"
+    ${ElseIf} $RuntimeSetupResult == "3010"
+      DetailPrint "Windows 虚拟化功能已启用，需要重启电脑后才能继续 WSL 2 与 Docker Desktop 的准备。"
+      WriteRegDWORD HKCU "Software\${APP_ID}" "HostRuntimeReady" 0
+      WriteRegDWORD HKCU "Software\${APP_ID}" "HostRuntimePendingRestart" 1
+      SetRebootFlag true
+      SetErrorLevel 3010
+      IfSilent +2
+        MessageBox MB_OK|MB_ICONINFORMATION "Windows 虚拟化功能已启用，需要重启电脑。$\r$\n$\r$\n请选择立即重启，或在稍后手动重启后启动产品仓库。程序会自动继续准备 WSL 2 与 Docker Desktop，无需重新安装。"
+    ${ElseIf} $RuntimeSetupResult == "5"
+      DetailPrint "未授予管理员权限，暂时无法自动启用 Windows 功能或安装 Docker Desktop。"
+      WriteRegDWORD HKCU "Software\${APP_ID}" "HostRuntimeReady" 0
+      WriteRegDWORD HKCU "Software\${APP_ID}" "HostRuntimePendingRestart" 0
+      SetErrorLevel 5
+      IfSilent +2
+        MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已安装，但运行环境准备尚未完成：管理员授权已取消。$\r$\n$\r$\n再次启动产品仓库并在提示时选择“是”，即可自动重试；也可手工安装 WSL 2 与 Docker Desktop。$\r$\n$\r$\n详情：$INSTDIR\logs\setup-runtime.log"
+    ${Else}
+      DetailPrint "运行环境未准备完成，退出码：$RuntimeSetupResult。详情见 logs\setup-runtime.log。"
+      WriteRegDWORD HKCU "Software\${APP_ID}" "HostRuntimeReady" 0
+      WriteRegDWORD HKCU "Software\${APP_ID}" "HostRuntimePendingRestart" 0
+      SetErrorLevel 1
+      IfSilent +2
+        MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已安装，但运行环境准备未完成（退出码 $RuntimeSetupResult）。$\r$\n$\r$\n请查看 $INSTDIR\logs\setup-runtime.log，然后再次启动产品仓库或重新运行安装程序以自动重试。也可参照 README-INSTALL.txt 手工准备 WSL 2 与 Docker Desktop。"
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

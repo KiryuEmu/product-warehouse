@@ -1,6 +1,45 @@
-# 产品仓库管理系统 — 验证报告（v0.21.1，2026-12-30）
+# 产品仓库管理系统 — 验证报告（v0.22.0，2026-12-31）
 
-> 本报告是当前版本的验证口径。v0.21.0 的功能/浏览器验收原文已归档到 [VERIFICATION_v0.21.0.md](VERIFICATION_v0.21.0.md)，仅追溯时阅读。v0.21.1 是**桌面启动热修**：业务代码、接口（仍 64 个）、数据库（仍 V1–V9）与 v0.21.0 相同。
+## v0.22.0 当前：首次安装运行环境自动准备
+
+### A. 范围与交付
+
+- 目标：初次安装向导在安装程序文件后自动检查/准备虚拟机相关 Windows 功能、WSL 2、Docker Desktop（或复用已有兼容引擎）；安装失败/取消/需重启能在向导和后续启动中流转。
+- 业务代码、API（仍 64）、数据库迁移（仍 V1–V9）未改；只新增运行环境准备脚本、接入 NSIS/源码启动器并为源码开发和 installer 构建脚本补充随包文件。
+- 源码/配置版本统一 **0.22.0**：`backend/pom.xml`、`application.yml app.version`、`backend/Dockerfile` jar 名、`frontend/package.json`、`MainLayout.vue`、`LoginView.vue`、`SetupView.vue`。`docs/USER_GUIDE.md`、根 `使用说明.md`、`dist/installer/产品仓库管理系统使用说明.md` 三份同步（26,535B，SHA-256 `ecb0784263e9e23a70fbab73e43efca07131dc91e5ad27049197726c1b96e9bc`）。
+- `installer/ProductWarehouse.nsi` 保持 UTF-8 BOM（否则 NSIS 报 Bad text encoding）；`setup-runtime.ps1` 与测试脚本纳入源码/纳入安装包。
+
+### B. 自动化与静态验证
+
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 新增准备逻辑测试 `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts\test-runtime-setup.ps1` | **23 PASS，exit 0**。覆盖已就绪复用、缺 Compose、固件虚拟化关闭、缺功能/缺 WSL 的准备动作与提权判定、仅启动已安装 Docker Desktop、已有自定义引擎不可用时不覆盖、许可未确认/跳过安装、未知功能状态、UAC取消返回5、worker重启返回3010、主流程/失败返回码等 | 脚本自身 PASS 输出；可用同一命令复跑 |
+| 真机只读检查 `setup-runtime.ps1 -CheckOnly -LogPath logs\verification\setup-runtime-v022-check.log` | exit 0；本机 admin=False、Windows 功能可用、固件虚拟化/虚拟化已启用、WSL 3.0.5.0、自定义 Docker `D:\dev-tools\bin\docker.cmd` 29.1.3、Compose 2.40.3、Plan Ready/actions none | `logs/verification/setup-runtime-v022-check.log`、同名 `.json` |
+| 真机准备 `-EnsureReady -AcceptDockerLicense -Quiet -LogPath ...ensure.log` | exit 0；`Plan: Ready; actions: none`，`Host runtime is ready. No change needed.`，不改动宿主 | `logs/verification/setup-runtime-v022-ensure.log` |
+| 后端全量 `mvn -B test`（MAVEN_OPTS -Xms64m -Xmx640m） | **92 tests / 26 类，0 failures / 0 errors / 0 skipped，BUILD SUCCESS**，总 03:09 min | `logs/verification/backend-v022-test.log` |
+| 后端打包 `mvn -B -DskipTests package` | exit 0；`product-warehouse-backend-0.22.0.jar` 69,293,838 B，SHA-256 `fb6fcb84f2be8983b09b5bf3da49ac5f98d3c2ad16845cc3fe21c22a58bf9ab0` | `logs/verification/backend-v022-package.log` |
+| 前端生产构建 `pnpm.cmd run build` | exit 0，built in 29.06s；仅既有大 chunk 提示 | `logs/verification/frontend-v022-build.log` |
+| 自制安装包构建 | exit 0；`dist/installer/ProductWarehouse-Setup-0.22.0.exe` **118,816,978 B**，SHA-256 `dd461d5399c476ff3ee090ce0f2ba905091d0386e594ef37ca62e6425300720b`；`.sha256` 与 manifest 的 hash/bytes/version 一致；manifest stagedPayloadBytes 226,442,890，builtAtUtc 2026-12-31T07:51:09Z，firstInstallBootstrap=`scripts/setup-runtime.ps1` | `logs/verification/installer-v022-build.log`、manifest |
+
+### C. 实际安装副本验证（已就绪宿主）
+
+- 2026-12-31 用原 `ProductWarehouse-Setup-0.22.0.exe` 的短路径副本 `E:\PWSetup-v022-test.exe`（哈希核对未变）执行标准 NSIS `/S` 覆盖已停机的 `E:\ProductWarehouse`（原 v0.21.1），退出码 **0**；安装后 `VERSION=0.22.0`，HKCU `Version=0.22.0`。测试副本已删除，交付包未改。
+- 安装阶段实际运行新脚本：`E:\ProductWarehouse\logs\setup-runtime.log`：`15:52:11 [INFO] Product Warehouse host setup starting: mode=ensure, admin=False.` → `15:52:25 Plan: Ready; actions: none` → `15:52:25 Host runtime is ready. No change needed.`。注册表 `HostRuntimeReady=1`、`HostRuntimePendingRestart=0`、`HostRuntimePreparedVersion=0.22.0`；安装文件 README 与 setup 脚本哈希与源码一致，`app` 中为唯一新 0.22.0 JAR。
+- `.env` 仍 1,569 B，SHA-256 `b070ec35c0642095cf72e10eb2a8f1d04057966ab34fd287050fd7aff461a2d8` 与安装前一致；`product-warehouse-installed` 的 PostgreSQL/Redis 数据卷保留。没有重新创建/清空业务库。
+- 用桌面快捷方式启动，根 `logs/launcher.log`：`15:52:45 Starting private ...` → `15:52:45 Checking Windows virtualization/WSL and Docker runtime (first-run preparation)...` → `15:52:52 Host runtime preparation reports Docker and Compose v2 ready.` → **`15:53:13 [INFO] READY v0.22.0: http://127.0.0.1:5173/ (backend 14144, frontend 10676)`**。前端 HTTP 200 且标题产品仓库；`/actuator/health` HTTP 200 UP；`/actuator/info` HTTP 200 `app.version=0.22.0`。后台 Java/Node 来自安装根自带 runtime。安装版保持运行供使用，开发栈8088未动。
+- 结构化证据：`logs/verification/v022-runtime-bootstrap-evidence.json`。
+
+### D. 验收边界
+
+1. **已真实通过**：本机已就绪宿主的检测、直接复用、NSIS 覆盖及安装阶段自动调用、启动器前置检查、注册表状态、实际 v0.22.0 启动与 HTTP 健康；自动测试覆盖各决策/回执分支。
+2. **尚未真机完整走通**：真正空白 Windows 上的 UAC 实点授权、DISM 启用功能、下载/更新 WSL、Docker Desktop 大文件下载、签名验证后的静默安装及重启续接。它们已实现并作 mock/编排/编译验证，但不能写成已在全新机实测通过；BIOS/UEFI 虚拟化关闭或网络不可用时会按日志给出阻塞/错误。
+3. 未做卸载/重装恢复、未重跑业务 E2E/真实采集；沿用 v0.21.0 基线证据。GitHub 上传已按用户要求暂停，仅本地提交。下方为保留的 v0.21.1 历史报告正文。
+
+---
+
+# 历史报告：产品仓库管理系统 — v0.21.1（2026-12-30）
+
+> 以下是 v0.21.1 桌面启动热修的历史验证记录。v0.21.0 的功能/浏览器验收原文已归档到 [VERIFICATION_v0.21.0.md](VERIFICATION_v0.21.0.md)，仅追溯时阅读。
 
 ## 1. 目标、根因与修复
 

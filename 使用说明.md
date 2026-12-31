@@ -1,6 +1,6 @@
-# 产品仓库管理系统使用说明（v0.21.1）
+# 产品仓库管理系统使用说明（v0.22.0）
 
-> 适用版本：v0.21.1（2026-12-30）。本说明与安装包同目录的 Markdown 副本内容一致，可直接用 mdview 打开。v0.21.1 只修复 Windows 安装版从桌面快捷方式启动时在无控制台环境设置窗口标题而提前退出的问题，业务功能与 v0.21.0 相同。
+> 适用版本：v0.22.0（2026-12-31）。本说明与安装包同目录的 Markdown 副本内容一致，可直接用 mdview 打开。v0.22.0 新增首次安装的运行环境准备：自动检查并准备虚拟化、WSL 2 与 Docker Desktop（或复用已有健康引擎），支持重启后续接。业务功能继续沿用 v0.21.0 基线。
 > 系统地址：<http://127.0.0.1:5173/>（本机默认）；后端接口：<http://127.0.0.1:8080/>。
 
 ## 1. 快速开始与登录
@@ -225,7 +225,7 @@
 
 安装/交付目录中与安装程序同一目录放置：
 
-- `ProductWarehouse-Setup-0.21.1.exe`：产品仓库管理系统安装包；
+- `ProductWarehouse-Setup-0.22.0.exe`：产品仓库管理系统安装包；
 - `mdview-setup-2.0.45.exe`：mdview（Markdown 阅读器）社区版安装包；
 - `产品仓库管理系统使用说明.md`：本说明（同目录的 Markdown 副本）；
 - 对应的 `.sha256` 校验文件与 manifest。
@@ -240,10 +240,12 @@
 
 ### 6.3 安装/启动产品仓库系统
 
-- 双击 `ProductWarehouse-Setup-0.21.1.exe` 按向导安装，启动后访问 <http://127.0.0.1:5173/>。如已安装旧版，请运行 v0.21.1 安装包覆盖安装到同一目录；`.env`、数据与日志保留。若向导提示无法写临时文件或无法写入 `ProductWarehouse.exe`，先核对安装包哈希，把原安装包复制到简单的本地短路径（如 `E:\PWSetup-0.21.1.exe`），关闭仍占用安装目录的启动器/后端后重试；静默安装在 PowerShell 运行 `Start-Process .\PWSetup-0.21.1.exe -ArgumentList '/S' -Wait`。安装后看 `E:\ProductWarehouse\logs\launcher.log` 是否 `READY v0.21.1`。
-- 安装版需要本机 Docker Desktop 或兼容的 Docker daemon（含 Compose v2）来启动专属 PostgreSQL/Redis；目标机不需要另装 Java/Node。
-- 源码运行：`E:\DSH WorkState\Management Syetem\一键启动.exe -NoBrowser -NoPause`；停止：`E:\DSH WorkState\Management Syetem\一键启动.exe -Stop -NoPause`。日志在 `logs\one-click\`。
-- v0.21.1 已在原安装目录实测：最初图形向导从较深原路径遇到写入失败，后来把原安装包复制到短本地路径，以标准 NSIS `/S` 静默覆盖成功；从桌面快捷方式实际启动自带 Java/Node，后端健康、页面显示 v0.21.1，`.env`、数据与日志保留。交互向导重测、卸载与安装版内整轮业务回归仍未完成；详见 [VERIFICATION.md](VERIFICATION.md)。
+- **首次安装（v0.22.0）**：双击 `ProductWarehouse-Setup-0.22.0.exe`，按向导完成文件安装后会自动进入运行环境准备。它先检查虚拟化和 Windows 功能、WSL 2、Docker 引擎与 Compose v2：已有健康引擎直接复用；缺少 Windows 功能/WSL 时会请求一次 UAC 管理员授权；没有可用引擎时从 Docker 官方获取安装包、校验其有效签名并静默安装 Docker Desktop（向导流程表示接受 Docker Desktop 许可协议）。需要重启时请重启 Windows，然后再次双击桌面「产品仓库」，启动器会继续未完成的准备，不需要重装。
+- **启动与结果**：环境就绪后从向导完成页、桌面或开始菜单打开「产品仓库」，默认访问 <http://127.0.0.1:5173/>。安装根 `logs\setup-runtime.log` 记录环境准备；`logs\launcher.log` 出现 `READY v0.22.0`、后端健康且页面可见版本即为成功。安装版自带 Java/Node，但运行数据库还需要可用的 Docker 与 Compose v2。若 UAC 被取消，未改动主机的准备步骤；重新启动应用可再次尝试。
+- **单独检查/排障**：安装根 `scripts\setup-runtime.ps1 -CheckOnly` 只检查不改动系统；`-EnsureReady` 会继续准备缺失项。安装包的静默安装默认同样执行环境准备，可在特殊测试环境用 `/SKIPRUNTIME` 跳过，仅建议已自行确保环境时使用。排障见 `logs\setup-runtime.log`、`logs\launcher.log`，以及 [INSTALLER.md](INSTALLER.md) 的首次安装章节。
+- **升级**：直接运行 v0.22.0 安装包覆盖安装到同一目录；`.env`、数据、日志、专属数据库卷保留。已有健康的 Docker/WSL 环境会被识别并直接复用，不会覆盖已有自定义引擎。若向导遇到临时文件或目标文件写入失败，先核对安装包哈希，把原包复制到简单的本地短路径（如 `E:\PWSetup-0.22.0.exe`），关闭占用安装目录的程序后重试。
+- **源码运行**：在源码目录执行 `.\一键启动.exe -NoBrowser -NoPause`，停止执行 `.\一键启动.exe -Stop -NoPause`；日志在 `logs\one-click\`。
+- **验证边界**：本机已具备 WSL 与健康 Docker，实测的是自动检查、就绪复用与编排测试；缺少功能时的 UAC 提权、Windows 功能启用、Docker Desktop 大文件下载安装和重启续接尚未在全新机器上实机验收。不要把模拟决策测试等同于每台新机安装均成功；详见 [VERIFICATION.md](VERIFICATION.md)。
 
 ---
 
@@ -253,6 +255,8 @@
 | --- | --- |
 | 打不开 <http://127.0.0.1:5173/> | 确认 Docker 已启动；在项目目录运行 `一键启动.exe -NoBrowser -NoPause`。若是安装版，检查安装目录 `logs\`，重启应用。 |
 | 安装了 v0.21.0，双击桌面快捷方式没有页面 | v0.21.0 的图形启动器在无控制台时设置窗口标题会异常退出，日志目录可能为空。请下载并覆盖安装 **v0.21.1**，再双击「产品仓库」；不要用 `powershell.exe` 代替日常启动。若仍打不开，先看安装根 `logs\launcher.log` 是否有 `READY v0.21.1`；安装阶段报 TEMP/写入错误时，把原包复制到简单本地短路径并按 §6.3 重试。 |
+| 首次安装提示 UAC / 需要重启 / 正在准备 Docker | 关闭提示前先确认这是本安装程序的 `setup-runtime.ps1` 正在准备环境；授权由管理员在系统 UAC 窗口中确认。若提示重启，重启后再次打开桌面「产品仓库」续接。可查看 `logs\setup-runtime.log`；若 Docker 不可用，先在管理员 PowerShell 运行安装根的 `scripts\setup-runtime.ps1 -CheckOnly` 查清阻塞项。 |
+| 首次安装后提示虚拟化不可用或已有 Docker 引擎不可用 | 若 BIOS/UEFI 虚拟化被关闭，先启用并重启，再重新启动应用；若是自定义 Docker 引擎不可用，脚本不会覆盖它，请修复其引擎/Compose v2 后重试。不要通过删除数据目录来绕过环境错误。 |
 | 登录提示用户名或密码错误 | 初始唯一账号为 `admin`，密码 `123456`；登录页不再提供快捷登录/自动填充。旧密码 `Admin@123456` 已失效。确认没有多余空格。 |
 | 找不到其他演示账号 | v0.21.0 已清理旧演示账号，仅保留 admin；请登录后在「人员管理」按第 4 节新增。 |
 | 管理员行没有编辑/删除按钮 | 管理员/当前登录账号受保护是预期行为；可以编辑/删除其下辖的非管理员成员。 |

@@ -212,7 +212,8 @@ function Resolve-DockerPath {
     if ($candidate) { return $candidate.Source }
     foreach ($path in @(
         (Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin\docker.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Docker\Docker\resources\bin\docker.exe')
+        (Join-Path $env:LOCALAPPDATA 'Docker\Docker\resources\bin\docker.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin\docker.exe')
     )) { if (Test-Path -LiteralPath $path) { return $path } }
     return $null
 }
@@ -236,8 +237,40 @@ function Invoke-ComposeQuiet {
     try { return Invoke-DockerQuiet -DockerArgs $allArgs } finally { Pop-Location }
 }
 
+function Invoke-HostRuntimeSetup {
+    # v0.22+: the installer prepares Windows virtualization/WSL/Docker on the
+    # first install. This hook also runs on a cold launch, which resumes the
+    # preparation after a required Windows restart and starts Docker Desktop
+    # when its engine is merely stopped. Older overlays without the helper keep
+    # their existing startup path unchanged.
+    $setupScript = Join-Path $PSScriptRoot 'setup-runtime.ps1'
+    if (-not (Test-Path -LiteralPath $setupScript -PathType Leaf)) { return }
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $setupLog = Join-Path $logDir 'setup-runtime.log'
+    $argLine = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}" -EnsureReady -AcceptDockerLicense -Quiet -LogPath "{1}"' -f $setupScript, $setupLog
+    Write-RuntimeLog 'Checking Windows virtualization/WSL and Docker runtime (first-run preparation)...'
+    try {
+        $process = Start-Process -FilePath $powershell -ArgumentList $argLine -WindowStyle Hidden -PassThru -Wait -ErrorAction Stop
+    } catch {
+        throw ("Could not start the runtime preparation script: {0}" -f $_.Exception.Message)
+    }
+    if ($process.ExitCode -eq 0) {
+        Write-RuntimeLog 'Host runtime preparation reports Docker and Compose v2 ready.'
+        return
+    }
+    if ($process.ExitCode -eq 3010) {
+        throw 'Windows restart is required to finish first-run preparation (WSL/VirtualMachinePlatform). Restart Windows, then launch Product Warehouse again; preparation resumes automatically. See logs\setup-runtime.log.'
+    }
+    if ($process.ExitCode -eq 5) {
+        throw 'Administrator authorization was cancelled. Launch Product Warehouse again and approve UAC to prepare WSL 2 and Docker Desktop, or install them manually. See logs\setup-runtime.log.'
+    }
+    throw ("Host runtime preparation did not finish (exit {0}). See logs\setup-runtime.log and the Docker Desktop logs under %LOCALAPPDATA%\Docker\log." -f $process.ExitCode)
+}
+
 function Initialize-DockerInfra {
-    if (-not $script:dockerPath) { throw 'Docker CLI not found. Install and start Docker Desktop, then retry.' }
+    Invoke-HostRuntimeSetup
+    $script:dockerPath = Resolve-DockerPath
+    if (-not $script:dockerPath) { throw 'Docker CLI not found after host preparation. See logs\setup-runtime.log, then retry.' }
     $deadline = (Get-Date).AddSeconds(45)
     $ready = $false
     while ((Get-Date) -lt $deadline) {
