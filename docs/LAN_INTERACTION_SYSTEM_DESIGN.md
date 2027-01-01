@@ -1,5 +1,7 @@
 # 局域网交互系统设计（PW-LAN）
 
+> **2027-01-01 实现现状补记（优先于下文 v0.8.0 历史口径）**：v0.25.4 起安装包已同步打包 `app\pw-auth-agent.jar`，随包 JRE 含 `jdk.httpserver`；`one-click-start.ps1` 按 `APP_NETWORK_ENABLED` 自动生成/保留私有 `APP_NETWORK_AGENT_TOKEN`、默认端口并启动/健康等待/停止认证助手，无需手工另起 Java 进程。`APP_NETWORK_ENABLED=false`仍是默认，启用/重启方法见 [USER_GUIDE.md](USER_GUIDE.md) 顶部。实现已有匿名发现响应（UDP 18445，可关闭）、邀请、账号目录、短时登录、mTLS、传输收件箱及确认导入；**已真实在两套独立 Win10 Pro VM、独立MySQL/媒体目录、私有二层LAN与真实网卡/防火墙条件下端到端验证**（v0.25.4；mTLS组网、邀请成员、目录登录、店铺/商品、三媒体字节一致与截图，详见 [VERIFICATION.md](VERIFICATION.md) 顶部）。仍不代表公网/WAN穿透、任意防火墙自动放行、跨网段发现、TLS1.3强度/时钟偏差压力、断线重连、证书吊销/设备移除或大规模生产验证；产品不会自动修改系统防火墙或绕过UAC。下文 v0.8.0 表格中的“需手动启动/未注册/未实测”等是当时历史状态。
+
 > **认证助手 · 跨设备商品发送 · 网络账号登录**
 >
 > | 项目 | 值 |

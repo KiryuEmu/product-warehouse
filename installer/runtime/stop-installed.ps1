@@ -18,6 +18,11 @@ $logDir = Join-Path $root 'logs'
 $logFile = Join-Path $logDir 'pre-upgrade-stop.log'
 $runDir = Join-Path $root 'data\run'
 $envFile = Join-Path $root '.env'
+$script:agentToken = ''
+if (Test-Path -LiteralPath $envFile -PathType Leaf) {
+    $tokenLine = Get-Content -LiteralPath $envFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*APP_NETWORK_AGENT_TOKEN\s*=' } | Select-Object -First 1
+    if ($tokenLine) { $script:agentToken = ([string]$tokenLine -replace '^\s*APP_NETWORK_AGENT_TOKEN\s*=\s*', '').Trim().Trim('"').Trim("'") }
+}
 
 function Write-StopLog {
     param([string]$Message, [string]$Level = 'INFO')
@@ -57,13 +62,16 @@ function Test-ProductEndpoint {
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Stop'
     try {
-        $path = if ($Kind -eq 'backend') { '/actuator/info' } else { '/' }
-        $response = Invoke-WebRequest -Uri ('http://127.0.0.1:{0}{1}' -f $Port, $path) -UseBasicParsing -TimeoutSec 3
+        $path = if ($Kind -eq 'backend') { '/actuator/info' } elseif ($Kind -eq 'agent') { '/control/health' } else { '/' }
+        $request = @{ Uri = ('http://127.0.0.1:{0}{1}' -f $Port, $path); UseBasicParsing = $true; TimeoutSec = 3 }
+        if ($Kind -eq 'agent') { $request.Headers = @{ Authorization = ('Bearer ' + $script:agentToken) } }
+        $response = Invoke-WebRequest @request
         $text = $response.Content
         if ($text -is [byte[]]) { $text = [Text.Encoding]::UTF8.GetString($text) }
         if ($Kind -eq 'backend') {
             return (([string]$text) -match '"name"\s*:\s*"Product Warehouse"' -and ([string]$text) -match '"version"\s*:\s*"\d+\.\d+\.')
         }
+        if ($Kind -eq 'agent') { return ([string]$text -match '"ok"\s*:\s*true') }
         return (([string]$text) -match '<div id="app">' -and ([string]$text) -match 'src="/assets/index-')
     } catch {
         return $false
@@ -76,7 +84,8 @@ $backendPort = Get-PortSetting 'SERVER_PORT' 8080
 $frontendPort = Get-PortSetting 'FRONTEND_PORT' 5173
 $services = @(
     @{ Name = 'backend'; ProcessName = 'java'; Pattern = 'product-warehouse-backend-.*\.jar'; Port = $backendPort },
-    @{ Name = 'frontend'; ProcessName = 'node'; Pattern = 'frontend-server\.mjs'; Port = $frontendPort }
+    @{ Name = 'frontend'; ProcessName = 'node'; Pattern = 'frontend-server\.mjs'; Port = $frontendPort },
+    @{ Name = 'agent'; ProcessName = 'java'; Pattern = 'pw-auth-agent\.jar'; Port = (Get-PortSetting 'PW_AGENT_CONTROL_PORT' 18444) }
 )
 $script:candidates = @{}
 
@@ -212,7 +221,7 @@ try {
         }
     }
 
-    if ($script:candidates.Count -eq 0) { Write-StopLog 'No running Product Warehouse backend or frontend process was found.' }
+    if ($script:candidates.Count -eq 0) { Write-StopLog 'No running Product Warehouse backend, frontend or authentication agent process was found.' }
 
     foreach ($processId in @($script:candidates.Keys)) {
         $candidate = $script:candidates[$processId]
@@ -259,7 +268,7 @@ try {
     }
     Stop-LegacyDockerInfrastructure
     if (-not (Stop-NativeMySql)) { exit 1 }
-    Write-StopLog 'All Product Warehouse backend, frontend and native database processes are stopped; upgrade can proceed safely.'
+    Write-StopLog 'All Product Warehouse backend, frontend, authentication agent and native database processes are stopped; upgrade can proceed safely.'
     exit 0
 } catch {
     Write-StopLog ("Upgrade stop failed: {0}" -f $_.Exception.Message) 'ERROR'

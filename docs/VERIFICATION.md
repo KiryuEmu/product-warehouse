@@ -1,6 +1,33 @@
-# 产品仓库管理系统 — 验证报告（v0.25.3，2027-01-01）
+# 产品仓库管理系统 — 验证报告（v0.25.4，2027-01-01）
 
-## v0.25.3 当前：JWT 即时失效、上传内容校验与真实 v0.25.2 → v0.25.3 覆盖升级验收
+## v0.25.4 当前：双机局域网协同实测、安装包补齐认证助手
+
+### A. 结论与最终交付
+
+- **验收对象是两套独立安装的 Windows 10 虚拟机，不是本机回环或同进程模拟。** 主机 2027-01-01 在 QEMU 11.2/WHPX 上运行两套各有独立 60 GB 动态盘、独立 MySQL 8.4.11、独立管理 NAT 的 Win10 Pro 22H2 x64 VM：节点 A `MHDL2J`（2 vCPU / 3 GiB，内网 `192.168.250.10`）与节点 B `5TCZYR`（2 vCPU / 2 GiB，内网 `192.168.250.20`），两者通过 QEMU socket 二层网络互通并有普通用户会话。实际虚拟化层为 QEMU/WHPX，不冒充 VMware。主机端口映射不同，故不是同机端口假 LAN。测试范围限隔离私有网段，无公网/任意 NAT 穿透声明。
+- **最终安装包** `dist\installer\ProductWarehouse-Setup-0.25.4.exe`：**141,452,294 B**，SHA-256 `6362725c5dc189fb13ff926bc23c5b4c0af7df353109be9a3e9ad72a6cde272c`，manifest `version=0.25.4`、`lanDiscovery` 标注随包认证助手，`builtAtUtc=2027-01-01T13:09:23.8502424Z`。后端 `backend\target\product-warehouse-backend-0.25.4.jar`：**68,139,398 B**，SHA-256 `558b6a1acc7c2f54d18c62483a3ba5cf5001bda3b11f51bdd0d1eff3aca9a98d`。认证助手 `auth-agent\target\pw-auth-agent-0.25.4-shaded.jar`（包内 `pw-auth-agent.jar`）：**12,551,202 B**，SHA-256 `f363e116d8c4be194a5954238044c7412668e961c069e757af1c5e14b2a3ccf6`。安装包未签名，仅本地交付、未推送 GitHub。
+- **自动化回归**：认证助手 `logs\verification\v0254-auth-agent-test.log` 实际运行 **Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, BUILD SUCCESS**；前端生产构建成功。业务后端 Java/迁移未变，本版**未重跑**后端全部 101 项，101 项仍是 v0.25.3 同业务码的历史结果。最终二进制哈希、manifest、随包内容与真实 VM 内文件一致。
+
+### B. 上线前复现的实际缺陷与修复
+
+1. **安装器漏打 LAN 认证助手，且随包 JRE 缺 HTTPServer 模块。** 两台旧 VM 升级到 v0.25.3 后启用 `APP_NETWORK_ENABLED=true`，后端报认证助手不可用，进程清单无认证助手、无 peer 18443 监听；旧作证日志 `lan-auth-agent.err.log` 显示缺少 `jdk.httpserver`/`HttpsConfigurator` 类，安装根 `app` 只有业务后端。根因在发布链的 `scripts/build-installer.ps1` 从未构建/打包独立 `auth-agent`，且 `jlink` 模块清单缺 `jdk.httpserver`，不是用户环境偶发。
+2. **失败防护与运行编排。** `scripts/build-installer.ps1` 现在强制校验 `auth-agent/pom.xml` 与 `backend/pom.xml` 同版本，构建 shaded 认证助手并复制重命名 `pw-auth-agent.jar` 进安装包，jlink 加 `jdk.httpserver`，manifest `lanDiscovery` 写明随包 agent。`auth-agent/pom.xml` 由 1.0.0 升至 0.25.4。`installer/runtime/one-click-start.ps1` 首次配置新增随机 `APP_NETWORK_AGENT_TOKEN`、默认 peer 18443/control 18444/discovery 18445/`APP_NETWORK_ENABLED=false`，既有非空值不覆盖、不轮换密钥；启用时校验 token 足够随机、advertise 为可达非 loopback HTTPS URL，启动随包 agent 并带 Token 调用 loopback `/control/health` 等就绪（最多30秒），分别记录 `auth-agent.out.log`/`auth-agent.err.log`。`installer/runtime/stop-installed.ps1` 同时停止其记录的认证助手。默认关闭 LAN 时无需 agent，不改变单机 MySQL-only 运行。
+3. **版本与打包基线。** backend/frontend/auth-agent 对应版本、登录页/布局/安装设置显示、在包 README 统一到 v0.25.4；Flyway 仍至 V11、API 契约及业务功能代码未改。前版候选/调试数据保留在隔离测试目录，最终 VM 验证使用最终哈希上述制品；最终只本地提交。
+
+### C. 真实两节点 LAN、身份、传输与 UI 验收
+
+- **真实升级与运行。** 两台旧 v0.25.3 Win10 安装由普通用户 `pwtest` 经 WinRM（Negotiate）升级到 v0.25.4，安装器 exit0，安装根 `C:\Users\pwtest\AppData\Local\Programs\ProductWarehouse`；升级保留旧 MySQL 数据及 `.env`。启动日志 `E:\DSH WorkState\VMwareWin10Test\logs\v0254-lan-launch-a.txt`/`-b.txt` 记录 `Starting bundled LAN authentication agent (... advertised https://192.168.250.10:18443 ...)` 与 `READY v0.25.4 ... agent 6300`（A）/`agent 7072`（B）；实时进程有独立认证助手 Java、业务后端 Java、MySQL、前端 Node。认证助手实际开启 peer mTLS `0.0.0.0:18443` 与 loopback control `127.0.0.1:18444`，发现 UDP 18445 运行；不是之前手启的独立调试 jar。Windows Defender Firewall 在隔离测试 VM 临时放行专用网络必要端口后清理，未把关闭防火墙作为产品方案。
+- **组网、发现与目录。** A 初始化 ROOT `MHDL2J`/「华东一号」，证书指纹与网络ID可见；B 发现 UDP 收到的 ROOT，实际 HTTPS mTLS join 返回 HTTP200、节点 B `5TCZYR` MEMBER、网络名「仓库局域网实测」、`nodeCount=2`、`accountCount=1`、`localLoginEnabled=false`。见 `v0254-join-b-attempt2.txt`（`DISCOVERY_BEFORE_JOIN_HTTP=200`、`JOIN_HTTP=200`；原始 HTTP JSON）。加入后 B 原单机 admin 登录401（不再拥有本地入口）；邀请 A 创建并同步的成员账号 `lanadmin@mhdl2j`，B 该账号真实登录成功并获得网络管理员角色；用户目录经 mTLS 同步，B 收到管理员、普通成员等身份/目录，A 账号目录包含 B 用户及所属组。A 发 MEMBER 邀请、B 确认入网；未用直接改数据库伪装握手。
+- **真实下发与收件隔离。** A 新建测试商品「LAN验收·蓝帆帆布包 A7K9」及 2 SKU ¥129.00/¥139.50、店铺「LAN验收·蓝帆杭州抖音店」、真实上传 PNG/JPEG/MP4。A 创建网络传输后原始 JSON：`v0254-fixture-a-result.json`、`v0254-fixture-a-create.txt`；B 收件箱在未确认前为3条隔离记录 PRODUCT/SHOP/MEMBER（`v0254-inbox-b-before3.txt`），没有直接变成本地业务数据。B 逐项确认导入（`v0254-import-b.txt`）：PRODUCT refs id22；SHOP/TARGET/MEMBER 处理成功；重复处理不新增。源商品继续 READY，店铺 owner、导入后的归属与成员关系来自服务端实际数据。
+- **最终数据/媒体逐字节验证。** `v0254-final-verify-a.txt` 与 `v0254-final-verify-b.txt`：双方 products total=21；A 源 product id22 保持 READY，B 收到 `id=22, productNo=P20270101-E3ADC029, title=LAN验收·蓝帆帆布包 A7K9, status=DRAFT`；B shops total=4 且 LAN验收·蓝帆杭州抖音店 owner 正确；B inbox=0、outgoing=0，A 原商品（含原20件）保留。下载 B 收到的主图/详情图/视频后与 A 源媒体逐一 SHA-256：main 1969 B `da17a7f6f5d752cb974a8a905862da0ace1fd5e056336265e2e4ae588147af5a`；detail 7884 B `0d2a2549335156055533000ba23fbf5d7997514389adf72f2e1311fbbbfe58046`；video 1,128,375 B `0cd83d944a6ca7822b4a8306cecc60a36e859b041f6702c6a1ad9ead78924451`。这是实际从接收节点获取的媒体字节，不是仅比对文件名/URL。
+- **接收节点真实 UI 最终证据。** B 上系统 Edge（普通用户登录）打开真实本地地址 `http://127.0.0.1:5173/products`，用网络管理员 `lanadmin@mhdl2j` 登录后输入「LAN验收」查询，页面标题「商品仓库」、URL `/products`、页脚 Product Warehouse v0.25.4、账号「局域网管理员」、组织「局域网成员」，列表共1个商品行显示草稿、2 SKU、¥129.00–¥139.50、库存编号 `P20270101-E3ADC029`。截图 `docs\screenshots\v0.25.4-vm-receiver-imported-product.png` **108,444 B / SHA-256 `c60f8f3c47182048f0488d4a02f8bdb4c9b991101bf654fb7e14330703ff9b69`**（1440×1100）由 guest Edge DevTools 实际截图后回传；取证输出 `logs\verification\v0254-vm-ui-receiver-product.txt`。图中头像/缩略图为产品现有首字/占位样式，不代表伪造媒体。
+
+### D. 边界与保留
+
+- 真正验证的是两套独立 Win10 Pro VM、隔离二层私有 LAN、独立MySQL、各自安装 v0.25.4、真实mTLS与业务数据库/文件。未在公网、跨NAT/WAN、真实物理机路由器、VMware 或更大规模节点验证；不保证任意网络自动可通或零信任合规。防火墙规则仅限测试隔离VM并清理，产品不自动替用户开放 Windows 防火墙、不修改宿主网络、不绕过UAC。测试凭据与私钥只在隔离VM内，不纳入安装包/文档/提交。
+- 历史 v0.25.0–v0.25.3 均为单节点结果：v0.25.2 新建 Win10 QEMU 从零安装通过；v0.25.3 是已有测试VM覆盖升级/JWT/上传安全，不应表述为当时已验证双机 LAN。v0.25.4 才是实际局域网链路端到端通过后的交付版本。本版未重跑后端全量，仅新增认证助手专项/构建与双机真实验收；安装包未签名、未上传GitHub。见下方历史及 [HANDOFF.md](HANDOFF.md) 顶部、[INSTALLER.md](INSTALLER.md)、[USER_GUIDE.md](USER_GUIDE.md)、[LAN_INTERACTION_SYSTEM_DESIGN.md](LAN_INTERACTION_SYSTEM_DESIGN.md)。
+
+## v0.25.3 上一版（历史）：JWT 即时失效、上传内容校验与真实 v0.25.2 → v0.25.3 覆盖升级验收
 
 ### A. 结论与最终交付
 

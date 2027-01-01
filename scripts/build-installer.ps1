@@ -25,8 +25,12 @@ $pomPath = Join-Path $root 'backend\pom.xml'
 [xml]$pom = [IO.File]::ReadAllText($pomPath, [Text.Encoding]::UTF8)
 $version = [string]$pom.project.version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected project version: $version" }
+$agentPomPath = Join-Path $root 'auth-agent\pom.xml'
+[xml]$agentPom = [IO.File]::ReadAllText($agentPomPath, [Text.Encoding]::UTF8)
+if ([string]$agentPom.project.version -ne $version) { throw "auth-agent version $($agentPom.project.version) does not match backend version $version." }
 $viVersion = "$version.0"
 $jar = Join-Path $root "backend\target\product-warehouse-backend-$version.jar"
+$agentJar = Join-Path $root 'auth-agent\target\pw-auth-agent.jar'
 $dist = Join-Path $root 'frontend\dist'
 $nsisScript = Join-Path $root 'installer\ProductWarehouse.nsi'
 $icon = Join-Path $root 'installer\assets\product-warehouse.ico'
@@ -59,6 +63,9 @@ if ($RebuildApp) {
         $env:JAVA_HOME = $JavaHome
         & $MavenCmd -B -DskipTests package
         if ($LASTEXITCODE -ne 0) { throw 'Backend package failed.' }
+        Write-Host 'Building LAN authentication agent jar...'
+        & $MavenCmd -B -f $agentPomPath -DskipTests package
+        if ($LASTEXITCODE -ne 0) { throw 'Authentication agent package failed.' }
     } finally {
         $env:JAVA_HOME = $oldJavaHome
         Pop-Location
@@ -66,6 +73,7 @@ if ($RebuildApp) {
 }
 
 Assert-File $jar 'Backend jar'
+Assert-File $agentJar 'LAN authentication agent jar (run mvn package in auth-agent)'
 Assert-File (Join-Path $dist 'index.html') 'Frontend dist (run pnpm run build)'
 Assert-File $nsisScript 'NSIS script'
 Assert-File $icon 'Installer icon'
@@ -98,8 +106,10 @@ foreach ($dir in @($stage, (Join-Path $stage 'app'), (Join-Path $stage 'frontend
 }
 
 # 1. Application artifacts only: never copy backend/data, backend/logs, Goods or any .env.
-Write-Host 'Copying backend jar and frontend dist...'
+# The opt-in LAN feature uses the same bundled JRE for both backend and auth-agent.
+Write-Host 'Copying backend jar, LAN authentication agent and frontend dist...'
 Copy-Item -LiteralPath $jar -Destination (Join-Path $stage 'app') -Force
+Copy-Item -LiteralPath $agentJar -Destination (Join-Path $stage 'app') -Force
 # Optional Windows desktop plugin: the backend resolves tools/... relative to its
 # working directory (the installed app directory), so bundle the UIA helper here.
 $captureHelper = Join-Path $root 'tools\wechat-kuaishou-reader\read-kuaishou-window.ps1'
@@ -116,7 +126,7 @@ $modules = @(
     'java.base', 'java.logging', 'java.xml', 'java.sql', 'java.naming', 'java.management',
     'java.instrument', 'java.security.jgss', 'java.security.sasl', 'java.net.http',
     'java.desktop', 'jdk.unsupported', 'jdk.crypto.ec', 'jdk.crypto.cryptoki',
-    'jdk.management', 'jdk.zipfs', 'jdk.unsupported.desktop'
+    'jdk.management', 'jdk.zipfs', 'jdk.unsupported.desktop', 'jdk.httpserver'
 ) -join ','
 & $jlink --add-modules $modules --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output $jre
 if ($LASTEXITCODE -ne 0) { throw 'jlink failed.' }
@@ -170,6 +180,7 @@ $manifest = [ordered]@{
     firstInstallBootstrap = 'scripts/setup-runtime.ps1 (local preflight only; first start generates private .env/MySQL data and selects free ports automatically)'
     runtimeSetupExitCodes = @{ ready = 0; failed = 1 }
     automaticPorts = $true
+    lanDiscovery = 'Opt-in LAN mode: backend plus bundled auth-agent.jar; disabled by default. The agent binds its peer TLS port for LAN peers and its token-authenticated control API on loopback.'
 }
 $manifestPath = Join-Path $outputDir 'ProductWarehouse-Setup-manifest.json'
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))

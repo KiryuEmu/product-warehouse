@@ -1,6 +1,8 @@
 # 产品仓库管理系统 · 架构设计说明
 
-> 适用版本：**v0.21.0（单管理员 admin、去快捷登录、用户增改删、使用说明与 mdview）**（后端构件 `product-warehouse-backend-0.21.0.jar`；`info.app.version=0.21.0`；认证助手 `pw-auth-agent.jar` 1.0.0）· 最后更新：2026-12-27
+> 适用版本：**v0.25.4（Windows 原生 MySQL-only 运行版，LAN 认证助手随包/自动启停）**（后端构件 `product-warehouse-backend-0.25.4.jar`；`info.app.version=0.25.4`；认证助手 `pw-auth-agent.jar` 0.25.4）· 最后更新：2027-01-01
+>
+> **v0.25.4 当前架构口径（优先于下方历史）**：Windows 安装版为 Spring Boot 3.5 / Java 21 / **MySQL 8.4.11** / Vue 3 + Element Plus，JRE、Node、MySQL、VC++ app-local runtime 随包；默认无 Docker/WSL/Redis/PostgreSQL/管理员依赖。Flyway V1–V11 含 JWT token_version 与 LAN 表。可选受控 LAN（默认 `APP_NETWORK_ENABLED=false`）现由安装包自带独立 `app\pw-auth-agent.jar` 与随包 JRE 的 `jdk.httpserver` 运行；`one-click-start.ps1` 自动注入随机控制token、校验端口/URL、启动并等待 `/control/health`，`stop-installed.ps1` 一并停止。两套独立 Win10 VM、独立 MySQL/媒体目录经私有 LAN+mTLS 完成发现/邀请/目录/传输/确认导入/媒体字节校验（v0.25.4）。下文 §15 等保留原始设计及 v0.8.0 历史实现状态，凡与这里关于安装依赖、Redis/PostgreSQL、手动认证助手或“未实测局域网”的表述不一致，以本段与 [VERIFICATION.md](./VERIFICATION.md) 顶部为准；本版边界仍为可信私有 LAN，不是公网/WAN穿透或安装即自动开放防火墙。
 >
 > **v0.21.0 更新（当前权威见 §29）**：登录页默认单机移除演示账号快捷登录/预填/硬编码旧密码；初始种子只创建 `admin / 123456`（1 个总部、权限与 4 个角色，不播演示商品/店铺）。旧默认库若恰好是 5 个旧演示账号，首次启动将商品/店铺/发布任务归属转给 admin，清理下发关系与 5 个旧账号并重置 admin 密码；非该精确集合不自动清理。新增 `PUT /api/users/{id}`（改显示姓名、可选新密码；`user:manage`，单机）与 `DELETE /api/users/{id}`（有下级/商品/店铺/发布任务时 409 保护；不静默转资产），前端人员页增加编辑成员弹窗与删除确认。接口 **64（60 业务+4 系统；13 公开/51 鉴权）**、V1–V9；后端 **92 tests / 26 类**、前端 **1759 modules / 8.65 s**、默认实例 E2E **9 / 9**、smoke **8 / 8**、全新空库只种 admin 与重启保留临时用户均实测通过。新增用户说明 [USER_GUIDE.md](./USER_GUIDE.md)，安装包旁同目录放 `mdview-setup-2.0.45.exe`（官网下载；公示哈希与实际字节不一致已记录）。证据见 [VERIFICATION.md](./VERIFICATION.md) §4。
 >
@@ -23,7 +25,7 @@
 > 
 > 本文描述当前**已实现**的架构、边界与扩展方式。**v0.12.0 以 §19 为准（历史）**：在 §18（v0.11 快手 CPS 精选 / 拼多多多多进宝关键词查找、会话翻页、批量 Goods 与逐件表单）之上，将候选 `sourceUrl` 改为对应商城主页、Goods 目录使用独立内部身份，并落地 gzip、SKU 批量加载、目录投影、网络被动刷新节流、搜索 HTTP 公共边界、前端轮询合并与批量刷新。**平台搜索仍只经本地 HTTP 契约桩、隔离库、伪造凭据与 Edge headless 验收；没有真实快手 / 拼多多凭据，也没有真实线上联调。** §18 中“来源地址为带 goodsId 的详情链接”“Goods 以 sourceUrl 哈希”等是 v0.11 历史实现，现由 §19.2 / §19.3 取代；§4.3、§8–§16 的更早端点计数、手填模板、42 tests、无视频等同样是历史基线。性能与模块化审计及未实施路线见 [PERFORMANCE_AUDIT.md](./PERFORMANCE_AUDIT.md)，当前验证以 [VERIFICATION.md](./VERIFICATION.md) 为准。真实视频生成、USB 加密狗与 GitHub 集成为预留；「热门采集」不提供实时榜单。
 >
-> **v0.8.0 的可选 PW-LAN 局域网协作保留**（默认 `APP_NETWORK_ENABLED=false`）。每台设备保留本地后端 / 数据库 / 媒体目录，独立认证助手提供 mTLS 1.3、邀请码、账号目录、短时登录断言与隔离收件箱；接收方确认后才生成本地 DRAFT 副本。完整设计见 **§15**；验证范围为本机回环双独立节点，未在第二台物理机或真实局域网 / 防火墙环境实测。
+> **v0.8.0 的可选 PW-LAN 局域网协作保留**（默认 `APP_NETWORK_ENABLED=false`）。每台设备保留本地后端 / 数据库 / 媒体目录，独立认证助手提供 mTLS 1.3、邀请码、账号目录、短时登录断言与隔离收件箱；接收方确认后才生成本地 DRAFT 副本。完整设计见 **§15**；v0.8.0 当时只验证本机回环双独立节点。**v0.25.4 已完成两套独立 Win10 VM 在隔离私有 LAN/真实虚拟网卡与防火墙条件下的端到端复验，安装器随包并自动管理认证助手；最新状态见顶部。**
 
 ## 1. 目标与范围
 

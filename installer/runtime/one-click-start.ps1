@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-# Product Warehouse installed runtime v0.25.3.
+# Product Warehouse installed runtime v0.25.4.
 # Fully native Windows: bundled Java, Node and the official portable MySQL 8.4.
 # No administrator rights, Windows optional features, WSL, Docker or Redis.
 param(
@@ -22,8 +22,10 @@ $mysqlBase = Join-Path $runtimeDir 'mysql'
 $mysqldExe = Join-Path $mysqlBase 'bin\mysqld.exe'
 $mysqlExe = Join-Path $mysqlBase 'bin\mysql.exe'
 $mysqladminExe = Join-Path $mysqlBase 'bin\mysqladmin.exe'
+$agentJarName = 'pw-auth-agent.jar'
 $envFile = Join-Path $projectDir '.env'
 $dataDir = Join-Path $projectDir 'data'
+$agentDataDir = Join-Path $dataDir 'auth-agent'
 $runDir = Join-Path $dataDir 'run'
 $logDir = Join-Path $projectDir 'logs'
 $mysqlData = Join-Path $dataDir 'mysql'
@@ -61,6 +63,7 @@ function Initialize-EnvFile {
         $dbAdminPassword = New-RuntimeSecret -ByteCount 24
         $jwtSecret = New-RuntimeSecret -ByteCount 48
         $credentialKey = New-RuntimeSecret -ByteCount 32
+        $agentToken = New-RuntimeSecret -ByteCount 32
         $lines = @(
             '# Product Warehouse installed edition - generated once, preserved by upgrades.',
             '# Keep this file private. Occupied ports are reassigned automatically and recorded here.',
@@ -94,7 +97,12 @@ function Initialize-EnvFile {
             'APP_WECHAT_TIMEOUT_SECONDS=10',
             'APP_WECHAT_API_BASE_URL=https://api.weixin.qq.com',
             'APP_WECHAT_STABLE_TOKEN_URL=https://api.weixin.qq.com/cgi-bin/stable_token',
-            'APP_NETWORK_ENABLED=false'
+            'APP_NETWORK_ENABLED=false',
+            ("APP_NETWORK_AGENT_TOKEN=$agentToken"),
+            'PW_AGENT_PEER_PORT=18443',
+            'PW_AGENT_CONTROL_PORT=18444',
+            'PW_AGENT_DISCOVERY_PORT=18445',
+            'PW_AGENT_ADVERTISE_URL='
         )
         [IO.File]::WriteAllLines($envFile, $lines, (New-Object System.Text.UTF8Encoding($false)))
         return
@@ -128,6 +136,19 @@ function Initialize-EnvFile {
         }
         Set-RuntimeEnvValues -Path $envFile -Values $fresh
     }
+    # Existing installations gain the private loopback token and explicit LAN ports
+    # without changing APP_NETWORK_ENABLED or rotating any existing secret.
+    $current = Get-RuntimeEnvMap -Path $envFile
+    $networkDefaults = @{}
+    if (-not $current.ContainsKey('APP_NETWORK_AGENT_TOKEN') -or [string]::IsNullOrWhiteSpace([string]$current['APP_NETWORK_AGENT_TOKEN'])) {
+        $networkDefaults['APP_NETWORK_AGENT_TOKEN'] = New-RuntimeSecret -ByteCount 32
+    }
+    if (-not $current.ContainsKey('APP_NETWORK_ENABLED')) { $networkDefaults['APP_NETWORK_ENABLED'] = 'false' }
+    foreach ($pair in @(@('PW_AGENT_PEER_PORT', '18443'), @('PW_AGENT_CONTROL_PORT', '18444'), @('PW_AGENT_DISCOVERY_PORT', '18445'))) {
+        if (-not $current.ContainsKey($pair[0]) -or [string]::IsNullOrWhiteSpace([string]$current[$pair[0]])) { $networkDefaults[$pair[0]] = $pair[1] }
+    }
+    if (-not $current.ContainsKey('PW_AGENT_ADVERTISE_URL')) { $networkDefaults['PW_AGENT_ADVERTISE_URL'] = '' }
+    if ($networkDefaults.Count -gt 0) { Set-RuntimeEnvValues -Path $envFile -Values $networkDefaults }
 }
 
 function Import-RuntimeEnv {
@@ -149,6 +170,18 @@ function Import-RuntimeEnv {
     $env:APP_MEDIA_STORAGE_DIR = Join-Path $dataDir 'uploads'
     $env:APP_GOODS_STORAGE_DIR = Join-Path $dataDir 'Goods'
     $env:APP_FRONTEND_DIST = $frontendDist
+    $agentControlPort = ConvertTo-RuntimePortValue -Value $env:PW_AGENT_CONTROL_PORT -Default 18444
+    $env:APP_NETWORK_AGENT_URL = 'http://127.0.0.1:{0}' -f $agentControlPort
+    $env:PW_AGENT_TOKEN = [string]$env:APP_NETWORK_AGENT_TOKEN
+    $env:PW_AGENT_DATA_DIR = $agentDataDir
+    if ([string]::IsNullOrWhiteSpace([string]$env:PW_AGENT_PEER_PORT)) { $env:PW_AGENT_PEER_PORT = '18443' }
+    if ([string]::IsNullOrWhiteSpace([string]$env:PW_AGENT_CONTROL_PORT)) { $env:PW_AGENT_CONTROL_PORT = '18444' }
+    if ([string]::IsNullOrWhiteSpace([string]$env:PW_AGENT_DISCOVERY_PORT)) { $env:PW_AGENT_DISCOVERY_PORT = '18445' }
+}
+
+function Test-NetworkEnabled {
+    $value = ([string]$env:APP_NETWORK_ENABLED).Trim().ToLowerInvariant()
+    return ($value -eq 'true' -or $value -eq '1' -or $value -eq 'yes')
 }
 
 function Test-PortOpen {
@@ -180,6 +213,7 @@ function Read-RecordedPid {
     if (-not $ExpectedName) {
         if ($Pattern -match 'product-warehouse-backend') { $ExpectedName = 'java' }
         elseif ($Pattern -match 'frontend-server') { $ExpectedName = 'node' }
+        elseif ($Pattern -match 'pw-auth-agent') { $ExpectedName = 'java' }
     }
     try {
         $cim = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId = {0}" -f $processId) -ErrorAction Stop
@@ -218,7 +252,8 @@ function Stop-RecordedService {
 function Stop-RuntimeProcesses {
     $frontendStopped = Stop-RecordedService -Name 'frontend' -Pattern 'frontend-server\.mjs'
     $backendStopped = Stop-RecordedService -Name 'backend' -Pattern 'product-warehouse-backend-.*\.jar'
-    return ($frontendStopped -and $backendStopped)
+    $agentStopped = Stop-RecordedService -Name 'agent' -Pattern 'pw-auth-agent\.jar' -ExpectedName 'java'
+    return ($frontendStopped -and $backendStopped -and $agentStopped)
 }
 
 function Invoke-HttpProbe {
@@ -245,10 +280,61 @@ function Test-RuntimeReady {
     return ($front.Ok -and $front.Status -eq 200 -and $front.Content -match '<title>')
 }
 
+function Test-AuthAgentReady {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Stop'
+    try {
+        $port = ConvertTo-RuntimePortValue -Value $env:PW_AGENT_CONTROL_PORT -Default 18444
+        $headers = @{ Authorization = ('Bearer ' + [string]$env:PW_AGENT_TOKEN) }
+        $response = Invoke-WebRequest -Uri ('http://127.0.0.1:{0}/control/health' -f $port) -Headers $headers -UseBasicParsing -TimeoutSec 2
+        $text = $response.Content
+        if ($text -is [byte[]]) { $text = [Text.Encoding]::UTF8.GetString($text) }
+        return ([int]$response.StatusCode -eq 200 -and [string]$text -match '"ok"\s*:\s*true')
+    } catch { return $false } finally { $ErrorActionPreference = $old }
+}
+
+function Start-AuthAgent {
+    if (-not (Test-NetworkEnabled)) { return 0 }
+    $token = [string]$env:PW_AGENT_TOKEN
+    if ($token.Length -lt 24) { throw 'LAN mode requires APP_NETWORK_AGENT_TOKEN with at least 24 characters. Restore the generated private .env value.' }
+    $advertise = ([string]$env:PW_AGENT_ADVERTISE_URL).Trim()
+    $advertisedUri = $null
+    if (-not [Uri]::TryCreate($advertise, [UriKind]::Absolute, [ref]$advertisedUri) -or $advertisedUri.Scheme -ne 'https' -or $advertisedUri.IsLoopback -or $advertisedUri.Host -match '^0\.0\.0\.0$') {
+        throw 'LAN mode is enabled but PW_AGENT_ADVERTISE_URL is not a LAN-reachable https://<host>:<peer-port> address. Set it in .env to this computer LAN IP and the configured peer port, then restart.'
+    }
+    $peerPort = ConvertTo-RuntimePortValue -Value $env:PW_AGENT_PEER_PORT -Default 18443
+    $controlPort = ConvertTo-RuntimePortValue -Value $env:PW_AGENT_CONTROL_PORT -Default 18444
+    $discoveryPort = ConvertTo-RuntimePortValue -Value $env:PW_AGENT_DISCOVERY_PORT -Default 18445
+    if ($advertisedUri.Port -ne $peerPort) { throw ("PW_AGENT_ADVERTISE_URL port {0} must match PW_AGENT_PEER_PORT {1}." -f $advertisedUri.Port, $peerPort) }
+    if (($peerPort -eq $controlPort) -or ($peerPort -eq $discoveryPort) -or ($controlPort -eq $discoveryPort)) { throw 'PW_AGENT_PEER_PORT, PW_AGENT_CONTROL_PORT and PW_AGENT_DISCOVERY_PORT must be distinct.' }
+    $agentJar = Join-Path $appDir $agentJarName
+    if (-not (Test-Path -LiteralPath $agentJar -PathType Leaf)) { throw ("Bundled LAN authentication agent is missing: {0}. Please reinstall." -f $agentJar) }
+    if (-not (Test-Path -LiteralPath $agentDataDir)) { New-Item -ItemType Directory -Path $agentDataDir -Force | Out-Null }
+    $agentOut = Join-Path $logDir 'auth-agent.out.log'
+    $agentErr = Join-Path $logDir 'auth-agent.err.log'
+    Write-RuntimeLog ("Starting bundled LAN authentication agent (peer {0}, control 127.0.0.1:{1}, discovery udp/{2}, advertised {3})..." -f $peerPort, $controlPort, $discoveryPort, $advertise)
+    $agentArgs = @('-Xms32m', '-Xmx128m', '-XX:MaxMetaspaceSize=96m', '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-jar', $agentJarName)
+    $agent = Start-Process -FilePath $javaExe -ArgumentList $agentArgs -WorkingDirectory $appDir -WindowStyle Hidden -RedirectStandardOutput $agentOut -RedirectStandardError $agentErr -PassThru
+    $agentProcId = $agent.Id
+    Set-Content -LiteralPath (Join-Path $runDir 'agent.pid') -Value $agentProcId -Encoding ASCII
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Get-Process -Id $agentProcId -ErrorAction SilentlyContinue)) {
+            $tail = ''
+            try { $tail = (Get-Content -LiteralPath $agentErr -Tail 12 -ErrorAction SilentlyContinue) -join ' | ' } catch { }
+            throw ("LAN authentication agent exited before becoming ready. See logs\auth-agent.err.log. {0}" -f $tail)
+        }
+        if (Test-AuthAgentReady) { return $agentProcId }
+        Start-Sleep -Milliseconds 350
+    }
+    $null = Stop-RecordedService -Name 'agent' -Pattern 'pw-auth-agent\.jar' -ExpectedName 'java'
+    throw 'LAN authentication agent did not become ready within 30 seconds. See logs\auth-agent.out.log and logs\auth-agent.err.log.'
+}
+
 function Protect-RuntimeOutput {
     param([AllowNull()][string]$Text)
     if ($null -eq $Text) { return '' }
-    foreach ($secret in @($env:DB_PASSWORD, $env:DB_ADMIN_PASSWORD)) {
+    foreach ($secret in @($env:DB_PASSWORD, $env:DB_ADMIN_PASSWORD, $env:APP_NETWORK_AGENT_TOKEN)) {
         if ($secret) { $Text = $Text.Replace([string]$secret, '***') }
     }
     return $Text
@@ -460,19 +546,23 @@ function Invoke-Start {
     $jar = $jars[0]
     $runningBackend = Read-RecordedPid -Name 'backend' -Pattern 'product-warehouse-backend-.*\.jar'
     $runningFrontend = Read-RecordedPid -Name 'frontend' -Pattern 'frontend-server\.mjs'
-    if ($runningBackend -gt 0 -and $runningFrontend -gt 0) {
+    $runningAgent = Read-RecordedPid -Name 'agent' -Pattern 'pw-auth-agent\.jar' -ExpectedName 'java'
+    $networkEnabled = Test-NetworkEnabled
+    $agentConfigurationReady = if ($networkEnabled) { $runningAgent -gt 0 -and (Test-AuthAgentReady) } else { $runningAgent -le 0 }
+    if ($runningBackend -gt 0 -and $runningFrontend -gt 0 -and $agentConfigurationReady) {
         $wait = (Get-Date).AddSeconds(8)
         while ((Get-Date) -lt $wait) {
             if (Test-RuntimeReady -Version $expectedVersion) {
-                Write-RuntimeLog ("Already running: backend pid {0}, frontend pid {1}. http://127.0.0.1:{2}/" -f $runningBackend, $runningFrontend, $script:frontendPort)
+                $agentText = if ($runningAgent -gt 0) { ", authentication agent pid $runningAgent" } else { '' }
+                Write-RuntimeLog ("Already running: backend pid {0}, frontend pid {1}{2}. http://127.0.0.1:{3}/" -f $runningBackend, $runningFrontend, $agentText, $script:frontendPort)
                 if (-not $NoBrowser) { try { Start-Process ("http://127.0.0.1:{0}/" -f $script:frontendPort) | Out-Null } catch { } }
                 return
             }
             Start-Sleep -Milliseconds 500
         }
-        Write-RuntimeLog 'Recorded backend/frontend processes are unhealthy or a different version; restarting them.' 'WARN'
+        Write-RuntimeLog 'Recorded services are unhealthy, a different version, or LAN mode changed; restarting them.' 'WARN'
     }
-    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop the previous backend/frontend processes. See logs\launcher.log.' }
+    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop the previous backend, frontend or authentication agent processes. See logs\launcher.log.' }
     $ownedDbProcess = Read-RecordedPid -Name 'mysql' -Pattern 'mysqld' -ExpectedName 'mysqld'
     if ($ownedDbProcess -gt 0 -and -not (Test-PortOpen -Port $script:dbPort)) {
         Start-Sleep -Seconds 2
@@ -483,10 +573,12 @@ function Invoke-Start {
     if (Test-PortOpen -Port $script:frontendPort) { throw ("Frontend port {0} became unavailable while selecting runtime ports. Retry startup." -f $script:frontendPort) }
     $backendPid = 0
     $frontendPid = 0
+    $agentPid = 0
     $mysqlPid = 0
     try {
         $mysqlPid = Start-MySqlService
         Initialize-MySqlAccount
+        $agentPid = Start-AuthAgent
         $backendOut = Join-Path $logDir 'backend.out.log'
         $backendErr = Join-Path $logDir 'backend.err.log'
         $frontendOut = Join-Path $logDir 'frontend.out.log'
@@ -509,27 +601,30 @@ function Invoke-Start {
             Start-Sleep -Milliseconds 750
         }
         if (-not $ready) { throw 'Services did not become ready within 120 seconds. See logs\backend.out.log and logs\backend.err.log.' }
-        Write-RuntimeLog ("READY v{0}: http://127.0.0.1:{1}/ (backend {2}, frontend {3}, mysql {4})" -f $expectedVersion, $script:frontendPort, $backendPid, $frontendPid, $mysqlPid)
+        $agentLog = if ($agentPid -gt 0) { " agent $agentPid" } else { '' }
+        Write-RuntimeLog ("READY v{0}: http://127.0.0.1:{1}/ (backend {2}, frontend {3}, mysql {4}{5})" -f $expectedVersion, $script:frontendPort, $backendPid, $frontendPid, $mysqlPid, $agentLog)
         Write-RuntimeLog ("Native MySQL {0}; no Docker, WSL, Redis or administrator setup is used." -f $script:dbPort)
+        if ($networkEnabled) { Write-RuntimeLog ("LAN mode enabled: authentication agent pid {0}, control loopback:{1}, advertised {2}." -f $agentPid, $env:PW_AGENT_CONTROL_PORT, $env:PW_AGENT_ADVERTISE_URL) }
         if (-not $NoBrowser) { try { Start-Process ("http://127.0.0.1:{0}/" -f $script:frontendPort) | Out-Null } catch { } }
     } catch {
         if ($backendPid -gt 0) { $null = Stop-RecordedService -Name 'backend' -Pattern 'product-warehouse-backend-.*\.jar' }
         if ($frontendPid -gt 0) { $null = Stop-RecordedService -Name 'frontend' -Pattern 'frontend-server\.mjs' }
+        $null = Stop-RecordedService -Name 'agent' -Pattern 'pw-auth-agent\.jar' -ExpectedName 'java'
         if ($mysqlPid -gt 0) { $null = Stop-MySqlService }
         throw
     }
 }
 
 function Invoke-Stop {
-    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse backend/frontend services. See logs\launcher.log.' }
+    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse backend, frontend or authentication agent services. See logs\launcher.log.' }
     if (Test-Path -LiteralPath $envFile -PathType Leaf) { Import-RuntimeEnv }
     if (-not (Stop-MySqlService)) { throw 'Could not stop the native MySQL process. See logs\launcher.log.' }
-    Write-RuntimeLog 'Backend, frontend and native MySQL stopped. Database files were preserved.'
+    Write-RuntimeLog 'Backend, frontend, authentication agent (when enabled) and native MySQL stopped. Database files were preserved.'
 }
 
 function Invoke-UninstallCleanup {
     if (Test-Path -LiteralPath $envFile -PathType Leaf) { Import-RuntimeEnv }
-    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse backend/frontend services. Uninstall was not completed.' }
+    if (-not (Stop-RuntimeProcesses)) { throw 'Could not stop all Product Warehouse backend, frontend or authentication agent services. Uninstall was not completed.' }
     if (-not (Stop-MySqlService)) { throw 'Could not stop native MySQL. Uninstall was not completed.' }
     if ($PurgeData) {
         foreach ($target in @($dataDir, $logDir, $envFile)) {
@@ -557,8 +652,12 @@ try {
         $expectedVersion = ''
         if (Test-Path -LiteralPath (Join-Path $projectDir 'VERSION')) { $expectedVersion = (Get-Content -LiteralPath (Join-Path $projectDir 'VERSION') | Select-Object -First 1).Trim() }
         $mysqlPid = Read-RecordedPid -Name 'mysql' -Pattern 'mysqld' -ExpectedName 'mysqld'
-        if ((Test-PortOpen -Port $script:dbPort) -and $mysqlPid -gt 0 -and (Test-RuntimeReady -Version $expectedVersion)) {
-            Write-RuntimeLog ("RUNNING v{0} at http://127.0.0.1:{1}/ (native MySQL pid {2})" -f $expectedVersion, $script:frontendPort, $mysqlPid)
+        $networkEnabled = Test-NetworkEnabled
+        $agentPid = Read-RecordedPid -Name 'agent' -Pattern 'pw-auth-agent\.jar' -ExpectedName 'java'
+        $agentReady = (-not $networkEnabled) -or ($agentPid -gt 0 -and (Test-AuthAgentReady))
+        if ((Test-PortOpen -Port $script:dbPort) -and $mysqlPid -gt 0 -and $agentReady -and (Test-RuntimeReady -Version $expectedVersion)) {
+            $agentText = if ($networkEnabled) { " auth-agent pid $agentPid" } else { '' }
+            Write-RuntimeLog ("RUNNING v{0} at http://127.0.0.1:{1}/ (native MySQL pid {2}{3})" -f $expectedVersion, $script:frontendPort, $mysqlPid, $agentText)
         } else { Write-RuntimeLog 'NOT RUNNING'; $exitCode = 1 }
     } else {
         Invoke-Start
