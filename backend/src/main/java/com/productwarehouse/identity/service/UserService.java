@@ -102,8 +102,11 @@ public class UserService {
             List<SysUser> affected = new ArrayList<>();
             for (Long id : hierarchyService.selfAndDescendantIds(target.getId())) {
                 SysUser member = userRepository.findById(id).orElse(null);
-                if (member != null && member.getStatus() != UserStatus.DISABLED) {
+                if (member != null) {
                     member.setStatus(UserStatus.DISABLED);
+                    // Revoke every token, including tokens of already-disabled descendants:
+                    // re-enabling an account must never revive a credential issued before disabling.
+                    member.setTokenVersion(member.getTokenVersion() + 1);
                     affected.add(member);
                 }
             }
@@ -123,6 +126,8 @@ public class UserService {
         target.setDisplayName(request.displayName().trim());
         if (request.password() != null && !request.password().isBlank()) {
             target.setPasswordHash(passwordEncoder.encode(request.password()));
+            // Password reset is also a credential change: invalidate every previously issued JWT.
+            target.setTokenVersion(target.getTokenVersion() + 1);
         }
         SysUser saved = userRepository.saveAndFlush(target);
         return toResponse(saved, directoryService.orgNames(), directoryService.userDisplayNames());

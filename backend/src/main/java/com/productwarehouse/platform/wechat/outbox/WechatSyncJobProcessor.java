@@ -11,6 +11,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 /**
  * Executes one outbox attempt. Claiming, the remote sync, and recording the outcome are
@@ -69,7 +70,8 @@ public class WechatSyncJobProcessor {
             return null;
         }
         int attempts = job.getAttempts() + 1;
-        Instant now = Instant.now();
+        // DATETIME(6) stores microseconds; never round a scheduled/lease instant upward.
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         job.setStatus(WechatSyncJobStatus.RUNNING);
         job.setAttempts(attempts);
         job.setLastAttemptAt(now);
@@ -90,7 +92,7 @@ public class WechatSyncJobProcessor {
 
     private void recordFailure(Long jobId, String message) {
         transactions.executeWithoutResult(status -> jobRepository.findById(jobId).ifPresent(job -> {
-            Instant now = Instant.now();
+            Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
             job.setLeaseUntil(null);
             job.setLastError(message);
             if (job.getAttempts() >= Math.max(1, properties.getWechat().getSyncMaxAttempts())) {
@@ -109,7 +111,7 @@ public class WechatSyncJobProcessor {
     /** Called by the poller when a worker crashed after claiming a row. */
     public void recoverExpiredLeases() {
         transactions.executeWithoutResult(status -> {
-            Instant now = Instant.now();
+            Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
             for (WechatSyncJob job : jobRepository.findByStatusAndLeaseUntilBefore(
                     WechatSyncJobStatus.RUNNING, now)) {
                 job.setLeaseUntil(null);

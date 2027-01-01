@@ -178,6 +178,21 @@ class ProductMediaIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("文件类型与扩展名不匹配")));
 
+        // 更细的伪造：同样是 image/*，但 SVG 声明不能伪装成带 PNG 魔数的 PNG 上传。
+        MockMultipartFile svgClaim = new MockMultipartFile("file", "vector.png", "image/svg+xml", png);
+        mockMvc.perform(multipart("/api/media/upload").file(svgClaim)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("文件类型与扩展名不匹配")));
+
+        // 浏览器有时会附带 MIME 参数；匹配规范类型后，真实图片仍可正常上传。
+        MockMultipartFile parameterizedPng = new MockMultipartFile("file", "带参数.png",
+                "IMAGE/PNG; charset=binary", png);
+        mockMvc.perform(multipart("/api/media/upload").file(parameterizedPng)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.contentType").value("image/png"));
+
         // 伪造内容：扩展名与声明类型都伪装成 .png，但文件头不是 PNG → 400。
         MockMultipartFile fakeContent = new MockMultipartFile("file", "fake-content.png", "image/png",
                 "this-is-not-a-real-png".getBytes(StandardCharsets.UTF_8));

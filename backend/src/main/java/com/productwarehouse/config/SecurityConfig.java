@@ -58,8 +58,7 @@ public class SecurityConfig {
                                 "/api/network/status", "/api/network/directory", "/api/network/setup/**",
                                 // LAN discovery: only reachable before this node is initialized, or by an
                                 // authenticated network admin afterwards (enforced in NetworkService).
-                                "/api/network/discovery", "/api/network/discovery/**",
-                                "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
+                                "/api/network/discovery", "/api/network/discovery/**").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) ->

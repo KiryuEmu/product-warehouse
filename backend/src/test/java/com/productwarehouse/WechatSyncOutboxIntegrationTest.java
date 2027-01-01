@@ -175,9 +175,9 @@ class WechatSyncOutboxIntegrationTest {
             long exhaustedId = createProduct(token, "耗尽");
             WechatSyncJob exhaustedJob = latestJob(exhaustedId);
             FAIL_ADDS.set(10);
-            processor.process(exhaustedJob.getId());
+            assertThat(processor.process(exhaustedJob.getId())).isTrue();
             makeDue(exhaustedJob.getId());
-            processor.process(exhaustedJob.getId());
+            assertThat(processor.process(exhaustedJob.getId())).isTrue();
             assertThat(ADDS.get()).isEqualTo(5);
             WechatSyncJob exhausted = jobRepository.findById(exhaustedJob.getId()).orElseThrow();
             assertThat(exhausted.getStatus()).isEqualTo(WechatSyncJobStatus.FAILED);
@@ -208,7 +208,8 @@ class WechatSyncOutboxIntegrationTest {
             assertThat(reopened.getStatus()).isEqualTo(WechatSyncJobStatus.PENDING);
             assertThat(reopened.getAttempts()).isZero();
             assertThat(reopened.getLastError()).isNull();
-            assertThat(reopened.getNextRunAt()).isBeforeOrEqualTo(Instant.now());
+            // DATETIME(6) rounds to microseconds, so allow for sub-millisecond clock skew.
+            assertThat(reopened.getNextRunAt()).isBeforeOrEqualTo(Instant.now().plusMillis(1));
             MvcResult doubleRetry = mockMvc.perform(post("/api/products/" + exhaustedId + "/wechat-sync/retry")
                     .header("Authorization", "Bearer " + token)).andReturn();
             assertThat(doubleRetry.getResponse().getStatus()).isEqualTo(409);
@@ -244,7 +245,7 @@ class WechatSyncOutboxIntegrationTest {
             processor.recoverExpiredLeases();
             WechatSyncJob recovered = jobRepository.findById(crashedJob.getId()).orElseThrow();
             assertThat(recovered.getStatus()).isEqualTo(WechatSyncJobStatus.PENDING);
-            assertThat(recovered.getNextRunAt()).isBeforeOrEqualTo(Instant.now());
+            assertThat(recovered.getNextRunAt()).isBeforeOrEqualTo(Instant.now().plusMillis(1));
             assertThat(recovered.getLastError()).contains("执行超时或进程中断");
             assertThat(processor.process(crashedJob.getId())).isTrue();
             assertThat(jobRepository.findById(crashedJob.getId()).orElseThrow().getStatus())
@@ -340,9 +341,12 @@ class WechatSyncOutboxIntegrationTest {
     }
 
     private void makeDue(long jobId) {
-        WechatSyncJob job = jobRepository.findById(jobId).orElseThrow();
-        job.setNextRunAt(Instant.now().minusSeconds(1));
-        jobRepository.saveAndFlush(job);
+        // Move the durable row itself: a separate persistence context then claims the job,
+        // avoiding test-local entity/version timing while retaining the real coordinator path.
+        int updated = jdbcTemplate.update(
+                "update wechat_sync_job set next_run_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND) where id = ?",
+                jobId);
+        assertThat(updated).isEqualTo(1);
     }
 
     private JsonNode status(String token, long productId) throws Exception {

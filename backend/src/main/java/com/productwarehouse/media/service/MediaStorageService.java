@@ -68,9 +68,10 @@ public class MediaStorageService {
                     (image ? "图片" : "视频") + "大小不能超过 " + (max / 1024 / 1024) + "MB");
         }
         String declaredType = file.getContentType();
-        if (declaredType != null && !declaredType.isBlank()
-                && !declaredType.startsWith(image ? "image/" : "video/")
-                && !"application/octet-stream".equalsIgnoreCase(declaredType)) {
+        String normalizedType = declaredType == null ? "" : declaredType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        if (!normalizedType.isEmpty()
+                && !CONTENT_TYPES.get(ext).equals(normalizedType)
+                && !"application/octet-stream".equals(normalizedType)) {
             throw BusinessException.badRequest("文件类型与扩展名不匹配");
         }
         // 不只信任浏览器声明的 Content-Type，还检查文件头（魔数），拒绝伪装成图片/视频的任意内容。

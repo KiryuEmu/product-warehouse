@@ -236,6 +236,10 @@ class HierarchyDistributionIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("ACTIVE"));
         String reenabledLeadToken = loginToken(teamLeadUsername, NEW_PASSWORD);
         assertThat(me(reenabledLeadToken).path("username").asText()).isEqualTo(teamLeadUsername);
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + teamLeadToken))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + reenabledLeadToken))
+                .andExpect(status().isOk());
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginBody(memberUsername, NEW_PASSWORD)))
                 .andExpect(status().isForbidden());
@@ -246,7 +250,12 @@ class HierarchyDistributionIntegrationTest {
                         .content("{\"status\":\"ACTIVE\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("ACTIVE"));
-        assertThat(loginToken(memberUsername, NEW_PASSWORD)).isNotBlank();
+        String reenabledMemberToken = loginToken(memberUsername, NEW_PASSWORD);
+        assertThat(reenabledMemberToken).isNotBlank();
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + memberToken))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + reenabledMemberToken))
+                .andExpect(status().isOk());
 
         // supervisors cannot disable themselves either
         mockMvc.perform(patch("/api/users/" + supervisorId + "/status")

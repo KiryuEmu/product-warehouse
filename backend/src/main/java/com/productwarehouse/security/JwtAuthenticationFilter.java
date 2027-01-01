@@ -10,6 +10,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
@@ -33,7 +34,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String token = header.substring(7).trim();
             try {
                 Jwt jwt = jwtService.decode(token);
-                UserPrincipal principal = userAccountService.loadPrincipal(jwt.getSubject());
+                Object tokenVersion = jwt.getClaim(JwtService.TOKEN_VERSION_CLAIM);
+                if (!(tokenVersion instanceof Number version)) {
+                    throw new BadJwtException("Token version claim is missing");
+                }
+                UserPrincipal principal = userAccountService.loadPrincipal(jwt.getSubject(), version.longValue());
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(principal, null, principal.authorities());
                 authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

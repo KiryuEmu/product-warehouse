@@ -67,7 +67,9 @@ class UserManagementIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.displayName").value("已修改姓名"))
                 .andExpect(jsonPath("$.data.username").value(username));
-        assertThat(login(username, "InitPass@123")).isNotBlank();
+        String oldToken = login(username, "InitPass@123");
+        assertThat(oldToken).isNotBlank();
+        assertThat(me(oldToken).path("displayName").asText()).isEqualTo("已修改姓名");
 
         // Resetting the password invalidates the old credential immediately.
         mockMvc.perform(put("/api/users/" + userId)
@@ -78,6 +80,8 @@ class UserManagementIntegrationTest {
                 .andExpect(jsonPath("$.data.displayName").value("重命名并重置"));
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json(loginBody(username, "InitPass@123"))))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + oldToken))
                 .andExpect(status().isUnauthorized());
         String newToken = login(username, "NewPass@456");
         assertThat(me(newToken).path("displayName").asText()).isEqualTo("重命名并重置");

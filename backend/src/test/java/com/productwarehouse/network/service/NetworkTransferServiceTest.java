@@ -124,7 +124,7 @@ class NetworkTransferServiceTest {
                 auditRepository, shopService, shopRepository, shopDistributionRepository, userService,
                 shopImportRepository, sharedMemberRepository, directoryService);
         actor = new UserPrincipal(1L, "admin", "管理员", 1L, "总部", "/1",
-                Set.of("ADMIN"), Set.of("product:write", "shop:write", "user:read"), Set.of());
+                Set.of("ADMIN"), Set.of("product:write", "shop:write", "user:read"), Set.of(), 0L);
         NetworkAccount account = new NetworkAccount();
         account.setNetworkUid("local-account-uid");
         account.setHandle("admin@localnode");
@@ -274,7 +274,7 @@ class NetworkTransferServiceTest {
     @Test
     void sendMembersRequiresUserReadPermission() throws Exception {
         UserPrincipal clerk = new UserPrincipal(1L, "clerk", "职员", 1L, "总部", "/1",
-                Set.of("CLERK"), Set.of("product:write"), Set.of());
+                Set.of("CLERK"), Set.of("product:write"), Set.of(), 0L);
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.sendMembers(clerk, new MemberTransferRequest(List.of(2L), "target-node", "")));
@@ -410,7 +410,7 @@ class NetworkTransferServiceTest {
         when(agent.inbox()).thenReturn(mapper.valueToTree(List.of(packageOf("pw-shop-bundle", "SHOP",
                 "transfer-4", item))));
         UserPrincipal productOnly = new UserPrincipal(1L, "clerk", "职员", 1L, "总部", "/1",
-                Set.of("CLERK"), Set.of("product:write"), Set.of());
+                Set.of("CLERK"), Set.of("product:write"), Set.of(), 0L);
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.importPackage(productOnly, "transfer-4"));

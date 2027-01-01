@@ -8,7 +8,7 @@
     <artifactId>product-warehouse-migration-tool</artifactId>
     <version>1.0.0</version>
     <name>Product Warehouse PostgreSQL to MySQL migration tool</name>
-    <description>Standalone Windows-friendly migration CLI for upgrading v0.24.x PostgreSQL data to the v0.25.0 MySQL schema.</description>
+    <description>Standalone Windows-friendly migration CLI for upgrading v0.24.x PostgreSQL data to the current v0.25.x MySQL schema.</description>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>

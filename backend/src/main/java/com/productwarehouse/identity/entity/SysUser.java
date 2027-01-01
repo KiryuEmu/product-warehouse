@@ -51,6 +51,10 @@ public class SysUser extends BaseEntity {
     @Column(nullable = false, length = 20)
     private UserStatus status = UserStatus.ACTIVE;
 
+    /** Incremented when credentials or account availability change so older JWTs cannot be revived. */
+    @Column(name = "token_version", nullable = false)
+    private long tokenVersion = 0L;
+
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(name = "sys_user_role",
             joinColumns = @JoinColumn(name = "user_id"),

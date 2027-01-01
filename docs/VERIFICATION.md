@@ -1,6 +1,34 @@
-# 产品仓库管理系统 — 验证报告（v0.25.2，2026-12-31）
+# 产品仓库管理系统 — 验证报告（v0.25.3，2027-01-01）
 
-## v0.25.2 当前：纯净 Windows 10 首次安装验收通过；补齐随包 VC++ 运行库并修正登录页技术栈
+## v0.25.3 当前：JWT 即时失效、上传内容校验与真实 v0.25.2 → v0.25.3 覆盖升级验收
+
+### A. 结论与最终交付
+
+- **验收对象是真实、可继续使用的旧库与旧安装，不是新建空库。** 在 `E:\DSH WorkState\VMwareWin10Test` 的 Win10 Pro 22H2 x64 测试 VM（QEMU 11.2/WHPX、2 vCPU / 4 GiB RAM、60 GB 动态盘、普通非管理员 `pwtest`）中，先交互启动已安装 v0.25.2，确认 MySQL 8.4.11 在 `127.0.0.1:33306`、Flyway V1–V10 成功、22 张表；基线数据为组织1、用户15、角色4、权限15、角色权限49、商品20、SKU20、店铺3、发布任务2、商品分发8。原始输出 `logs\verification\v0253-vm-pre-upgrade-db.txt`。
+- **最终安装包** `dist\installer\ProductWarehouse-Setup-0.25.3.exe`：**132,915,519 B**，SHA-256 `9135398bc4637bc32431ca8d6b41c4c2f3cde15285d17f79f1cb8a674e4512f1`。最终后端 `backend\target\product-warehouse-backend-0.25.3.jar`：**68,139,400 B**，SHA-256 `a3c7da34f3df692cdd2c9c9c4295513a11d2b90da578e23b0c7a19a0edb2a881`。安装包未签名；与 v0.25.2 一样仅本地交付，未上传 GitHub。
+- **真实覆盖升级通过。** 主机到客户机的复制后 SHA-256 一致。在客户机以 Limited、普通用户交互任务执行新版安装器 `/S`：START `19:59:31.15` → EXITCODE=0 → DONE `19:59:54.44`，**23.29 s**。安装根仍为 `C:\Users\pwtest\AppData\Local\Programs\ProductWarehouse`，`VERSION.txt=0.25.3`，实际安装的 `app\product-warehouse-backend-0.25.3.jar` SHA-256 与最终制品一致。输出 `v0253-vm-upgrade-progress.txt`；随后启动日志 `v0253-vm-upgrade-launch.txt`。
+- **升级后首次启动通过。** 启动请求 `20:00:31.869`；随包 MySQL 选 33306、后端 8128、前端 4496、MySQL PID 1460；`20:00:52 [INFO] READY v0.25.3: http://127.0.0.1:5173/`，约 **20 s**，无 Docker/WSL/Redis/管理员，内置 JRE/Node/MySQL 与随包 VC++ 正常。完成证据另见 `logs\verification\v0253-vm-post-upgrade-db.txt`、`v0253-vm-post-security-db.txt`、`v0253-vm-baseline-launch-interactive.txt`。
+
+### B. 上线前的实际缺陷与修复
+
+1. **旧 JWT 在账号安全变更后仍然有效。** 安全实查复现：普通用户改密后旧 token 仍可访问 `/api/auth/me`；管理员重置密码后旧 token 仍可用；管理员停用账号后旧 token 仍可用。修复为 Flyway `backend/src/main/resources/db/migration/mysql/V11__jwt_token_version.sql` 新增 `sys_user.token_version BIGINT NOT NULL DEFAULT 0`；日志/令牌携带代次，密码修改/重置及安全停用递增代次，JWT 过滤器校验用户启用状态和代次匹配，旧令牌立即返回 401；重新启用不复活旧令牌。用户自助改密、管理员改密、微信同步 outbox 后台任务取主体方式也随新语义调整，相关后端全量测试通过；最终源码运行结果为 **Tests run: 101, Failures: 0, Errors: 0, Skipped: 0，BUILD SUCCESS**（`logs\verification\v0253-backend-tests-final5.log`，2027-01-01 19:45:13 +08:00，早于最终打包19:51:45）；迁移工具单测8项全过，V11真实MySQL e2e PASS。
+2. **上传校验只依赖扩展名与请求类型。** 实际用文本内容命名为 `.png` 并指定 `image/png` 上传，旧版被当图片保存。修复在 `MediaStorageService`：服务端检查真实内容/文件结构并校验格式，不只信文件名或 Content-Type。真实 guest 后端复测：伪 PNG (`audit-not-an-image.png`) 返回 400「文件内容与扩展名不匹配，请上传真实的图片或视频文件」；真实 1×1 PNG 返回 200 且保存 Content-Type 为 `image/png`。
+3. **迁移工具与双列持久化。** `migration-tool` 升 0.25.3，`run-e2e.ps1`/`run-v11-e2e.ps1` 两数据类默认值都能识别，V11 的 token_version 默认 0 与原 V10 package_kind 默认 PRODUCT 均通过真实 MySQL 迁移回归。工具内嵌迁移保持 V1–V9 不硬编码业务表；对当前主仓目标，`--migrations` 应传入含 V1–V11 的 `backend\src\main\resources\db\migration\mysql`。
+
+### C. 真正数据库、API、权限与 UI 验收（均来自 guest 内实际运行中的 v0.25.3）
+
+- **保留旧数据**：升级后 `flyway_schema_history` 最新 rank 11、version 11、`jwt token version`、success=1；rank 10 仍在且成功；`token_version` 类型 bigint、NOT NULL、默认 0；旧 `network_transfer_out.package_kind` 为 varchar(16)、NOT NULL、默认 PRODUCT。22 张表未丢失；组织1、保留用户15、商品20、SKU20、店铺3、发布任务2、商品分发8，与基线相同；安全测试创建的临时用户最终残留0，15个保留用户代次均为0。
+- **匿名边界/版本**：guest 后端 `GET /actuator/health` 匿名 200；`GET /actuator/info` 经登录认证返回 version `0.25.3`；`/v3/api-docs`、`/swagger-ui/index.html`、`/swagger-ui.html` 匿名均为 401，未匿名开放接口定义。
+- **真实认证与会话失效**（WinRM 在客户机内执行，`v0253-vm-security-runtime.txt` 最后 `RESULT=PASS`；HTTP 服务为内置 MySQL+Jetty 后端，不是 H2 单测冒充）：`admin/123456` 登录200；新建临时主管初始密码登录200且 `/api/auth/me` 200→管理员改密200→**旧JWT me401、旧密码登录401、新密码登录200且新JWT me200**。另一次临时主管：管理员停用200后，安全重置后的旧JWT me401、密码登录403；重新启用200后，停用期间签发/使用的旧JWT仍401；删除临时账号200，清理后残留0。真实响应证明 JWT 紧急吊销/密码重置/禁用即时生效。
+- **真实上传安全**：以上两个临时账号相关测试经 admin token 通过真实 multipart 上传。服务端错误提示、HTTP 状态、存储元数据均核对；未创建商品或篡改现有商品/店铺。第一次验证脚本在“禁用后密码登录”处期待401而实际403，检查确为 Spring 返回账号已禁用403，更正验证预期后整轮通过；这不是产品错误，未隐瞒原日志。
+- **可访问的真实界面**：guest 上系统 Edge 打开 `http://127.0.0.1:5173/`，`docs\screenshots\v0.25.3-vm-login.png` (1440×1100,639459B,SHA-256 `3242ef3395ebd3a5ef2488c27bb2c19e5ace692e7a0a75cd0d2bcaadcf667623`) 显示版号 v0.25.3、MySQL 8.4；通过页面真实 admin 登录后 `docs\screenshots\v0.25.3-vm-dashboard.png` (1440×1100,354948B,SHA-256 `a7b4b4f3024c13ebcd70f3acfc3349f102ba9bb4d39e74bf952b9b166db05654`) 显示管理员/总部、商品20、店铺3、成功任务2、失败0、最近两条发布/下架任务和 v0.25.3 页脚。图由 guest 浏览器实际渲染后传回；不是旧版截图改字。UI 自动化取证摘要 `v0253-vm-ui-login.txt`、`v0253-vm-ui-dashboard.txt`。
+
+### D. 口径和未覆盖边界
+
+- 本轮兼顾**自动化和真实升级验收**：最终源码后端全量 **101 tests / 0 failure / 0 error / 0 skipped / BUILD SUCCESS**（`v0253-backend-tests-final5.log`），迁移工具 **8 tests / 0失败**（`v0253-migration-unit-tests.log`），V11真实MySQL e2e PASS（`v0253-migration-v11-e2e.log`：19源表/93行/Flyway1–11、新建2表为空、双默认列、幂等、篡改拒绝、恢复、失败回滚）。自动化后未改业务代码再出最终包，最终同一安装包在内置MySQL8.4.11真实VM完成升级、保留数据、登录、改密吊销、禁用、上传安全及UI全链路。
+- 继续保留真实边界：实际虚拟化是 QEMU/WHPX 而不是 VMware；本版未重新验证全新空库首装（v0.25.2已验，沿用同一随包运行时/首次安装机制且升级回归通过）；未验证真实外部平台发布、真实微信/快手联网、签名安装包、生产多机并发或灾难恢复。未输出/提交 `.env`、实际密码、JWT 或数据库内容；验证临时账号及本地验证令牌已清理，guest 中仅留一份无害测试上传文件。
+
+## v0.25.2 上一版（历史）：纯净 Windows 10 首次安装验收通过；补齐随包 VC++ 运行库并修正登录页技术栈
 
 ### A. 结论与最终交付
 

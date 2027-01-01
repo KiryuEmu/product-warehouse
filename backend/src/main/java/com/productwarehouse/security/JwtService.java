@@ -27,6 +27,7 @@ public class JwtService {
 
     private static final String ISSUER = "product-warehouse";
     private static final String ROLE_CLAIM = "roles";
+    public static final String TOKEN_VERSION_CLAIM = "tokenVersion";
 
     private final JwtEncoder encoder;
     private final JwtDecoder decoder;
@@ -60,6 +61,7 @@ public class JwtService {
                 .claim("uid", principal.id())
                 .claim("orgId", principal.orgId())
                 .claim(ROLE_CLAIM, principal.roles())
+                .claim(TOKEN_VERSION_CLAIM, principal.tokenVersion())
                 .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         String token = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();

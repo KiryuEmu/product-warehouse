@@ -19,7 +19,8 @@ public record UserPrincipal(
         String orgPath,
         Set<String> roles,
         Set<String> permissions,
-        Set<DataScopeType> dataScopes
+        Set<DataScopeType> dataScopes,
+        long tokenVersion
 ) {
     public Collection<? extends GrantedAuthority> authorities() {
         return permissions.stream()

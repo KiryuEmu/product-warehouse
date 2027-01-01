@@ -1,6 +1,9 @@
-# 产品仓库管理系统使用说明（v0.25.2）
+# 产品仓库管理系统使用说明（v0.25.3）
 
-> **v0.25.2 当前使用口径（2026-12-31）**：请使用 `ProductWarehouse-Setup-0.25.2.exe`。安装包已内置 Java、Node.js、官方 **MySQL 8.4.11** 与所需 Microsoft VC++ x64 运行库，在全新 Windows 10 上默认运行**不再需要** Docker Desktop、WSL 2、Redis、全局 VC++ Redistributable、管理员权限或外网下载。双击桌面/开始菜单「产品仓库」；首次启动生成随机数据库凭据和密钥、把数据初始化到安装目录 `data\mysql`。全新 2 vCPU/4 GiB 虚拟机实测从请求启动到就绪约 33 秒，实际以安装根 `logs\launcher.log` 的 `READY v0.25.2` 与地址为准；默认 <http://127.0.0.1:5173/>，接口默认 8080，MySQL 等首选端口被占用会自动改选空闲回环端口并同步连接/CORS/代理。初始管理员仍为 `admin / 123456`，仅供可信本机/内网使用，不暴露公网，不发送 `.env`/data/logs。
+> **v0.25.3 当前使用口径（2027-01-01）**：请使用 `ProductWarehouse-Setup-0.25.3.exe`；可直接覆盖旧的 v0.25.2，无需先卸载或手工清库，原有商品、店铺、用户、任务和配置保留，首次启动自动执行 V11 数据库升级。运行仍无需 Docker Desktop、WSL 2、Redis、全局 VC++、管理员权限或外网下载，默认地址与 `admin / 123456` 不变（仅可信本机/内网，不暴露公网）。
+> **本版安全行为变化**：修改/重置密码或管理员停用账号后，该账号此前签发的 JWT 立即失效，旧页面/旧令牌再请求会返回 401，需要用新密码重新登录；重新启用账号不会让停用期间失效的旧令牌复活。管理员停用/重置后请通知本人重新登录。上传主图、详情图或视频时系统会检查真实文件内容，不再接受仅修改扩展名或伪造类型的内容；错误提示为文件内容与扩展名不匹配时，请用原始真实图片/视频，不要改后缀伪装。其余安装、升级和运行边界见 [VERIFICATION.md](VERIFICATION.md)、[INSTALLER.md](INSTALLER.md) 顶部。
+
+> **v0.25.2 上一版历史使用口径（2026-12-31）**：请使用 `ProductWarehouse-Setup-0.25.2.exe`。安装包已内置 Java、Node.js、官方 **MySQL 8.4.11** 与所需 Microsoft VC++ x64 运行库，在全新 Windows 10 上默认运行**不再需要** Docker Desktop、WSL 2、Redis、全局 VC++ Redistributable、管理员权限或外网下载。双击桌面/开始菜单「产品仓库」；首次启动生成随机数据库凭据和密钥、把数据初始化到安装目录 `data\mysql`。全新 2 vCPU/4 GiB 虚拟机实测从请求启动到就绪约 33 秒，实际以安装根 `logs\launcher.log` 的 `READY v0.25.2` 与地址为准；默认 <http://127.0.0.1:5173/>，接口默认 8080，MySQL 等首选端口被占用会自动改选空闲回环端口并同步连接/CORS/代理。初始管理员仍为 `admin / 123456`，仅供可信本机/内网使用，不暴露公网，不发送 `.env`/data/logs。
 > **本版修复**：v0.25.0 在全新 Win10 上可能因缺 VC++ DLL 首次初始化失败；v0.25.2 已把所需三个原版运行库随 MySQL 放置，安装/启动无需手工补 DLL 或重装 VC++。登录页底部正确显示当前数据库 `MySQL 8.4`，不再误显示 PostgreSQL。若旧版曾失败，保留旧安装根日志后运行 v0.25.2 安装包覆盖；若旧数据目录处于失败初始化状态，请先备份安装目录 `data\mysql` 与 `logs`，仍不能启动时把日志反馈，不要直接删除唯一数据副本。
 > **升级/旧数据**：直接运行 `ProductWarehouse-Setup-0.25.2.exe` 覆盖，向导无需先卸载；启动器把旧 `.env` 备份到 `data\backup\env-pre-mysql-<时间>.bak` 后启用原生 MySQL，不删除旧 PostgreSQL 容器/卷，也不自动迁入旧业务行。需要保留旧资料时，应先停机按 [migration-tool/README.md](../migration-tool/README.md) 迁移并验收；没有迁移前不要清备份、旧库或旧卷。「停止服务」停止前端/后端/MySQL并保留数据；下列 v0.24.1 及更早 Docker/WSL/PostgreSQL/Redis 操作仅作历史，不适用于本版默认运行。完整交付与边界见 [VERIFICATION.md](VERIFICATION.md)、[INSTALLER.md](INSTALLER.md) 顶部。
 

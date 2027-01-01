@@ -1,4 +1,6 @@
-# 产品仓库管理系统 旧版 PostgreSQL → v0.25.0 MySQL 迁移工具
+# 产品仓库管理系统 旧版 PostgreSQL → MySQL 迁移工具（v0.25.3）
+
+> **v0.25.3 当前说明（2027-01-01）**：工具随主仓同步至 0.25.3，并已对 V11 双“目标默认列”做真实 MySQL 回归。最终预构建包 `dist\product-warehouse-migration.jar` 为 **7,205,269 B**，校验值见同目录 `.sha256`；端到端脚本当前名称是 `test/run-v11-e2e.ps1`，覆盖 V10 `network_transfer_out.package_kind` 默认 `PRODUCT` 与 V11 `sys_user.token_version` 默认 `0`，以及空新表、目标篡改拒绝、`--replace-target` 恢复和失败回滚。工具仍内嵌 V1–V9；**目标为当前主仓 v0.25.3 时必须用 `--migrations` 指向含 V1–V11 的主仓 `backend\src\main\resources\db\migration\mysql` 完整目录**，不要只到 V10。下文标题/旧段落里的 v0.25.0、`run-v10-e2e.ps1` 与仅 V10 文字均为上一版历史，以本段为准。
 
 本目录已合入主分支（原 `feature/v025-mysql-migration`，基于 `0323015`，V10 适配提交已 cherry-pick）。它是独立、可交付的 Windows 离线迁移工具 + 回归测试，不依赖 WSL/Docker 运行。
 
@@ -16,7 +18,7 @@
 | `src/test/resources/legacy-pg/V1..V9.sql` | 旧版 PostgreSQL 结构参考 |
 | `testdata/postgres-rich-seed.sql` | 覆盖全部 19 张业务表的丰富边界数据夹具（仅测试库使用） |
 | `test/run-e2e.ps1` | 自动化端到端回归（克隆旧库→注入夹具→迁移→幂等→失败回滚） |
-| `test/run-v10-e2e.ps1` | V10 端到端回归（需要 `--migrations` 指向含 V10 的主仓 Flyway 目录；覆盖新表保持为空、新列默认值、目标库篡改拒绝、`--replace-target` 与失败回滚） |
+| `test/run-v11-e2e.ps1` | 当前 V11 端到端回归（需要 `--migrations` 指向含 V1–V11 的主仓 Flyway 目录；覆盖 V10/V11 目标默认列、新表保持为空、目标库篡改拒绝、`--replace-target` 与失败回滚）；原 `run-v10-e2e.ps1` 已更名升级 |
 | `pom.xml` | Java 21、Flyway 11.7.2、PostgreSQL JDBC、MySQL JDBC、Jackson、JUnit 5、maven-shade |
 
 测试夹具里的密码/凭证均为假字符串；真实密码只通过密码文件或环境变量传入，不写入仓库、日志或报告。

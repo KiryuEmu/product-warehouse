@@ -79,6 +79,14 @@ class SecurityIntegrationTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk());
+        // API documentation is not an anonymous resource. It stays available to an authenticated operator.
+        mockMvc.perform(get("/v3/api-docs")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/swagger-ui/index.html")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/swagger-ui.html")).andExpect(status().isUnauthorized());
+        String admin = loginToken("admin");
+        mockMvc.perform(get("/v3/api-docs").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.openapi").exists());
     }
 
     @Test
