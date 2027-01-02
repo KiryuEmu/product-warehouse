@@ -32,7 +32,11 @@ export const mediaApi = {
   /** Independent WeChat share-text entry; never sends mini-program tokens upstream. */
   resolveShareImport: (payload: { text: string }) =>
     postData<ShareImportResult>('/share-import/resolve', payload, 50000),
-  /** Windows-desktop plugin: read visible text of an already-open Kuaishou mini-program window. */
+  /**
+   * Windows-desktop plugin: read the visible mini-program window and download a
+   * fresh Goods snapshot. Media downloads run after the 20s window scan, so the
+   * request budget must cover both phases rather than aborting a repeat capture.
+   */
   captureKuaishouFromWechatWindow: () =>
-    postData<ShareImportResult>('/share-import/window/kuaishou', {}, 30000),
+    postData<ShareImportResult>('/share-import/window/kuaishou', {}, 300000),
 }

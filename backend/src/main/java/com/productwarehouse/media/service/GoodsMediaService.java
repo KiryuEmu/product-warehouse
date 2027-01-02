@@ -17,12 +17,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -42,8 +44,10 @@ import java.util.regex.Pattern;
 
 /**
  * Downloads promotional material exposed by an official product page into
- * Goods/&lt;human readable product name&gt;_&lt;link hash&gt;/ and serves it
- * read-only to the product form. Only public http(s) destinations are fetched;
+ * Goods/, serves it read-only to the product form. Ordinary web sources use
+ * Goods/&lt;short name&gt;_&lt;link hash&gt;/; mini-program captures create an immutable
+ * snapshot per call under Goods/&lt;capture date&gt;/&lt;full product name&gt;/. Only
+ * public http(s) destinations are fetched;
  * responses are size-limited and identified by their binary signature, never
  * by the remote filename or declared Content-Type alone.
  */
@@ -101,19 +105,22 @@ public class GoodsMediaService {
             return Optional.empty();
         }
         String[] parts = remainder.split("/", -1);
-        if (parts.length != 2) {
+        // Ordinary links keep one folder below Goods; dated watch snapshots use
+        // two (capture date + full product name). Never accept arbitrary depth.
+        if (parts.length < 2 || parts.length > 3) {
             return Optional.empty();
         }
         try {
-            String folder = UriUtils.decode(parts[0], StandardCharsets.UTF_8);
-            String fileName = UriUtils.decode(parts[1], StandardCharsets.UTF_8);
-            if (folder.isBlank() || fileName.isBlank() || folder.contains("/") || folder.contains("\\")
-                    || fileName.contains("/") || fileName.contains("\\") || folder.contains("..")
-                    || fileName.contains("..")) {
-                return Optional.empty();
-            }
             Path base = root();
-            Path file = base.resolve(folder).resolve(fileName).normalize();
+            Path file = base;
+            for (String rawPart : parts) {
+                String segment = UriUtils.decode(rawPart, StandardCharsets.UTF_8);
+                if (segment.isBlank() || ".".equals(segment) || "..".equals(segment)
+                        || segment.contains("/") || segment.contains("\\") || segment.indexOf('\0') >= 0) {
+                    return Optional.empty();
+                }
+                file = file.resolve(segment).normalize();
+            }
             if (!file.startsWith(base) || !Files.isRegularFile(file)) {
                 return Optional.empty();
             }
@@ -124,8 +131,11 @@ public class GoodsMediaService {
     }
 
     public String urlOf(String folder, String fileName) {
-        return URL_PREFIX + UriUtils.encodePathSegment(folder, StandardCharsets.UTF_8)
-                + "/" + UriUtils.encodePathSegment(fileName, StandardCharsets.UTF_8);
+        StringBuilder url = new StringBuilder(URL_PREFIX);
+        for (String segment : folder.split("/", -1)) {
+            url.append(UriUtils.encodePathSegment(segment, StandardCharsets.UTF_8)).append('/');
+        }
+        return url.append(UriUtils.encodePathSegment(fileName, StandardCharsets.UTF_8)).toString();
     }
 
     /**
@@ -142,9 +152,13 @@ public class GoodsMediaService {
 
     /**
      * Role-aware variant for sources that expose more than one main gallery
-     * image (for example a mini-program product carousel). The ordinary
-     * download(product) contract only has one mainImageUrl, so this overload
-     * preserves every MAIN/DETAIL/VIDEO role in the saved assets and file names.
+     * image (for example a mini-program product carousel). Every call creates a
+     * brand-new immutable snapshot under Goods/&lt;capture date&gt;/&lt;full product
+     * name&gt;/; a repeated capture gets a new "(2)", "(3)"... sibling, so old
+     * files are never deleted or overwritten. A mini-program page has no public
+     * sourceUrl; using the ordinary link-hash folder would make every capture of
+     * the same short title collide. The ordinary download(product) contract and
+     * its folder layout remain unchanged.
      */
     public HotLinkProduct downloadWithRoles(HotLinkProduct product, List<MediaRequest> requestedMedia) {
         if (requestedMedia == null || requestedMedia.isEmpty()) {
@@ -157,7 +171,89 @@ public class GoodsMediaService {
                 throw new IllegalArgumentException("素材请求的 kind/role 不合法");
             }
         }
-        return downloadInternal(product, List.copyOf(requestedMedia));
+        return downloadSnapshot(product, List.copyOf(requestedMedia));
+    }
+
+    private HotLinkProduct downloadSnapshot(HotLinkProduct product, List<MediaRequest> requestedMedia) {
+        Path directory = allocateSnapshotDirectory(product);
+        String folder = root().relativize(directory).toString().replace('\\', '/');
+        return downloadInto(product, folder, directory, requestedMedia);
+    }
+
+    /**
+     * Atomically reserves a fresh snapshot directory. Files.createDirectory is
+     * the collision arbiter, so two simultaneous captures of the same product
+     * can never share or overwrite each other's folder.
+     */
+    private Path allocateSnapshotDirectory(HotLinkProduct product) {
+        Path base = root();
+        String date = LocalDate.now().toString();
+        Path dateDirectory = base.resolve(date).normalize();
+        if (!dateDirectory.startsWith(base)) {
+            throw new IllegalStateException("素材抓取日期目录不合法");
+        }
+        try {
+            Files.createDirectories(dateDirectory);
+        } catch (IOException ex) {
+            throw new IllegalStateException("无法创建素材抓取日期目录 " + date, ex);
+        }
+        String productName = fullProductName(product);
+        for (int sequence = 1; sequence <= 9999; sequence++) {
+            String suffix = sequence == 1 ? "" : " (" + sequence + ")";
+            String name = fitDirectoryName(productName, suffix);
+            Path directory = dateDirectory.resolve(name).normalize();
+            if (!directory.startsWith(dateDirectory) || directory.getParent() == null
+                    || !dateDirectory.equals(directory.getParent())) {
+                throw new IllegalStateException("商品素材批次目录不合法");
+            }
+            try {
+                Files.createDirectory(directory);
+                return directory;
+            } catch (FileAlreadyExistsException exists) {
+                // Same-day repeat or concurrent capture: keep the previous snapshot
+                // untouched and try the next human-readable sibling name.
+            } catch (IOException ex) {
+                throw new IllegalStateException("无法新建商品素材批次目录 " + date + "/" + name, ex);
+            }
+        }
+        throw new IllegalStateException("无法新建商品素材批次目录：同日重名次数过多");
+    }
+
+    /** Uses the complete product title (not the legacy 28-code-point short name). */
+    private static String fullProductName(HotLinkProduct product) {
+        String title = product.title() == null ? "" : product.title();
+        String name = title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}\\p{Z}]", " ")
+                .replaceAll("\\s+", " ").strip();
+        while (name.endsWith(".") || name.endsWith(" ")) {
+            name = name.substring(0, name.length() - 1);
+        }
+        if (name.isBlank()) {
+            name = product.platformLabel() == null || product.platformLabel().isBlank()
+                    ? "商品素材" : product.platformLabel();
+        }
+        if (name.matches("(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?$")) {
+            name = "_" + name;
+        }
+        return name;
+    }
+
+    private static String fitDirectoryName(String fullName, String suffix) {
+        int maxUnits = 255 - suffix.length();
+        String stem;
+        if (fullName.length() <= maxUnits) {
+            stem = fullName;
+        } else {
+            int end = Math.max(0, maxUnits);
+            if (end > 0 && Character.isHighSurrogate(fullName.charAt(end - 1))
+                    && Character.isLowSurrogate(fullName.charAt(end))) {
+                end--;
+            }
+            stem = fullName.substring(0, end);
+            while (stem.endsWith(".") || stem.endsWith(" ")) {
+                stem = stem.substring(0, stem.length() - 1);
+            }
+        }
+        return stem + suffix;
     }
 
     private HotLinkProduct downloadInternal(HotLinkProduct product, List<MediaRequest> requestedMedia) {

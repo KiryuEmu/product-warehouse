@@ -1,6 +1,26 @@
-# 产品仓库管理系统 — 验证报告（v0.25.4，2027-01-01）
+# 产品仓库管理系统 — 验证报告（v0.25.5，2027-01-02）
 
-## v0.25.4 当前：双机局域网协同实测、安装包补齐认证助手
+## v0.25.5 当前：小程序重复抓取独立快照（日期 / 商品全称 / 同日序号）
+
+### A. 缺陷、行为变化与边界
+
+- **旧行为**：role-aware 小程序抓取（`downloadWithRoles`）复用普通链接的 `downloadInternal(product, requestedMedia)`。小程序没有公开 `sourceUrl`，目录身份只来自短标题和空来源哈希，已抓过的商品再次读取会命中同一 `Goods/<短标题_来源哈希>/` 目录；每次刷新先遍历清理该目录中 `GENERATED_FILE` 匹配的旧素材，再重写同名 `main-*`、`detail-*`、`video-*`。这会把重抓与旧快照的清理/覆盖耦合在一起，也与用户要求的“每次新文件夹留档”相反。本次未取得用户现场失败堆栈，因此根因表述限定为旧目录复用、覆盖清理模型及其可能的 Windows 文件占用/写入失败风险；没有伪称复现出了特定系统错误码。另有明确独立问题：仅30s的前端抓取超时不足以覆盖窗口扫描20s加多张原图/视频下载，重抓更容易触发“抓取失败”；已提高到300s。
+- **新行为**：`downloadWithRoles` 改走 `downloadSnapshot`，每次调用都在 `Goods/<LocalDate.now()>/<清理后的商品全称>/` 原子新建目录；同日同名依次 ` (2)`、` (3)`…至9999，不删除、不覆盖旧快照；隔日自动进入新日期目录。每次只把本次成功素材和告警返回，不混合旧批次。普通公开链接抓取仍原位刷新旧目录布局，兼容旧接口、旧预览和旧测试。
+- **命名与安全**：使用全部标题而非旧28码点简称；去掉 Windows 非法字符/控制字符，统一空白并去尾点、空格，保留名 `CON/PRN/AUX/NUL/COM1-9/LPT1-9` 前加 `_`，空标题回退到平台名或“商品素材”。NTFS 单段上限255个 UTF-16 code unit，超长标题和 ` (n)` 在限制内截断并保证不劈开代理对。`urlOf` 对日期、商品目录及文件名逐段进行 URL 路径编码；`resolveLocalFile` 只允许 Goods 下两层（旧）或三层（新）相对路径，逐段UTF-8解码后拒空白、`.`、`..`、内嵌 `/` `\\` `NUL`，归一化后仍必须在 Goods 根内且为普通文件。旧已保存的嵌套预览 URL 与旧目录继续可读。
+- **范围**：不改变后端 API路径、数据库结构、Flyway V1–V11、权限、发布任务或普通商城采集语义；无新增依赖。前端仅延长窗口抓取超时并更新成功提示。版本统一为 0.25.5。
+
+### B. 本次实际验证
+
+- **后端定向测试（实际运行）**：`mvn -q -Dtest=GoodsMediaSnapshotTest,GoodsMediaDownloadConcurrencyTest test`（JAVA_HOME Java21、MAVEN_OPTS `-Xmx640m`）。Surefire：`GoodsMediaSnapshotTest` **5 tests / 0 failures / 0 errors / 0 skipped**，`GoodsMediaDownloadConcurrencyTest` **4 tests / 0 failures / 0 errors / 0 skipped**，合计 **9 / 9**。覆盖：长全称首次为日期/完整名称，同日重抓为 `(2)` `(3)` 且旧文件内容和修改均不受新抓取影响；8线程并发同标题每份都拿到不同日期目录；非法字符、保留名、超长标题含代理对安全；嵌套 URL 编码解析、旧单层兼容、`..`/内嵌分隔/超深拒绝；普通 `download(product)` 仍刷新原单层目录。测试源码 `backend/src/test/java/com/productwarehouse/GoodsMediaSnapshotTest.java`；报告 `backend/target/surefire-reports/com.productwarehouse.GoodsMediaSnapshotTest.txt`、`...GoodsMediaDownloadConcurrencyTest.txt`；日志 `logs/verification/v0255-backend-targeted-tests.log`。
+- **未重跑边界**：同命令指定 `GoodsMediaIntegrationTest` 时，三个 Spring 集成上下文因本机 MySQL 未运行而报连接拒绝，未完成集成测试，不应计作通过；本次未重跑后端全量101例、迁移工具、真实微信窗口重抓、Edge UI E2E 或全新 Win10 安装。v0.25.3/v0.25.4 的历史全量、安全、LAN 结果仍属于当时版本与验证范围。v0.25.5 是实际定向单测证明核心路径，不是宣称全部历史环境测试已重跑。
+
+### C. 本轮构建产物与交付
+
+- **前端**：`pnpm run build` 即 `vue-tsc --noEmit && vite build` 成功（built in 6.21s，只有大于500kB chunk 的非阻断警告）；日志 `logs/verification/v0255-frontend-build.log`。
+- **后端**：`mvn -B -DskipTests package` BUILD SUCCESS；`backend/target/product-warehouse-backend-0.25.5.jar` **68,140,871 B**，SHA-256 `e8f301143aa315ee85a12e2400c593a27fc5d39d4f6a3d4517ea2256193ac1ad`。日志 `logs/verification/v0255-backend-package.log`。
+- **安装包**：`scripts/build-installer.ps1` 最终 exit0，`dist/installer/ProductWarehouse-Setup-0.25.5.exe` **141,463,459 B**，SHA-256 `ede1fd9797698232b535a8c028ed513a8748f4b612f8f016b3593322433f3269`，同名 `.sha256`、manifest `version=0.25.5`、`builtAtUtc=2027-01-02T00:12:00.3334132Z`。包内仍包含同哈希认证助手。日志 `logs/verification/installer-v0255-build.log`。**仅本机构建和哈希核对，未对 v0.25.5 安装包做安装/升级/启动烟测、未签名、未上传 GitHub。** 上一 v0.25.4 的实机安装与LAN证据保留在下方历史。
+
+## v0.25.4 上一版（历史）：双机局域网协同实测、安装包补齐认证助手
 
 ### A. 结论与最终交付
 

@@ -151,7 +151,7 @@ async function captureWindowProduct() {
     result.value = response
     if (response.success && response.product) {
       ElMessage.success(response.product.assets?.length
-        ? '已读取快手小程序窗口并下载主图/详情图/视频到 Goods，请核对后应用到表单'
+        ? '已读取快手小程序窗口，本次主图/详情图/视频已保存为新的 Goods 快照，请核对后应用到表单'
         : '已读取微信内快手小程序窗口，请核对后应用到表单')
     }
     await nextTick()

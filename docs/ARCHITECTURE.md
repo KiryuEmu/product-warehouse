@@ -1,6 +1,8 @@
 # 产品仓库管理系统 · 架构设计说明
 
-> 适用版本：**v0.25.4（Windows 原生 MySQL-only 运行版，LAN 认证助手随包/自动启停）**（后端构件 `product-warehouse-backend-0.25.4.jar`；`info.app.version=0.25.4`；认证助手 `pw-auth-agent.jar` 0.25.4）· 最后更新：2027-01-01
+> 适用版本：**v0.25.5（Windows 原生 MySQL-only 运行版，LAN 认证助手随包/自动启停）**（后端构件 `product-warehouse-backend-0.25.5.jar`；`info.app.version=0.25.5`；认证助手 `pw-auth-agent.jar` 0.25.5）· 最后更新：2027-01-02
+>
+> **v0.25.5 当前素材目录口径（优先于下方历史）**：`GoodsMediaService.downloadWithRoles`（小程序/窗口商品多角色素材）每次调用使用 `downloadSnapshot` → `allocateSnapshotDirectory`，以 `Files.createDirectory` 原子新建 `Goods/<LocalDate.now(), yyyy-MM-dd>/<完整商品标题清理片段>/`；同日同名 ` (2)`…` (9999)`，旧快照不清理不覆盖。`fullProductName` 清理 Windows 非法/控制字符、去尾点空格、保护保留设备名；`fitDirectoryName` 在NTFS单段255 UTF-16单元内截断并保后缀且不拆代理对。`downloadInto` 成为新建快照的写入器，`urlOf` 与 `resolveLocalFile` 支持旧 Goods 下一层与新日期/商品两层（Goods下共2或3段），逐段URL编码/解码并做根目录约束和遍历拒绝。普通公开网页 `download(product)`/`downloadInternal` 沿用 `<短标题>_<来源哈希>` 的幂等刷新；仅小程序抓取是每次不可变快照。无API路径、数据表、Flyway或运行栈变更；下方v0.25.4运行架构仍有效。
 >
 > **v0.25.4 当前架构口径（优先于下方历史）**：Windows 安装版为 Spring Boot 3.5 / Java 21 / **MySQL 8.4.11** / Vue 3 + Element Plus，JRE、Node、MySQL、VC++ app-local runtime 随包；默认无 Docker/WSL/Redis/PostgreSQL/管理员依赖。Flyway V1–V11 含 JWT token_version 与 LAN 表。可选受控 LAN（默认 `APP_NETWORK_ENABLED=false`）现由安装包自带独立 `app\pw-auth-agent.jar` 与随包 JRE 的 `jdk.httpserver` 运行；`one-click-start.ps1` 自动注入随机控制token、校验端口/URL、启动并等待 `/control/health`，`stop-installed.ps1` 一并停止。两套独立 Win10 VM、独立 MySQL/媒体目录经私有 LAN+mTLS 完成发现/邀请/目录/传输/确认导入/媒体字节校验（v0.25.4）。下文 §15 等保留原始设计及 v0.8.0 历史实现状态，凡与这里关于安装依赖、Redis/PostgreSQL、手动认证助手或“未实测局域网”的表述不一致，以本段与 [VERIFICATION.md](./VERIFICATION.md) 顶部为准；本版边界仍为可信私有 LAN，不是公网/WAN穿透或安装即自动开放防火墙。
 >

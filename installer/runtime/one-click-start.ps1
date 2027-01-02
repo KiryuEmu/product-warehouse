@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-# Product Warehouse installed runtime v0.25.4.
+# Product Warehouse installed runtime v0.25.5.
 # Fully native Windows: bundled Java, Node and the official portable MySQL 8.4.
 # No administrator rights, Windows optional features, WSL, Docker or Redis.
 param(
