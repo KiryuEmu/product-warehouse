@@ -1,5 +1,9 @@
 # 产品仓库管理系统 — 验证报告（v0.25.5，2027-01-02）
 
+> **2027-01-02 GitHub 上传完成（当前发布状态；覆盖下文历史“仅本地/未上传/暂停上传”状态）**：按用户要求已将发布源码提交 `main`（`9db754dc1c3ed26d138e955a5a32f4ab0634458f`）与 9 个 annotated tags `v0.22.0`、`v0.23.0`、`v0.24.0`、`v0.24.1`、`v0.25.0`、`v0.25.2`、`v0.25.3`、`v0.25.4`、`v0.25.5` 推送至公开仓库 `KiryuEmu/product-warehouse`。9 个正式 GitHub Release 均已发布，各含 3 项原始资产：安装器、同名 `.exe.sha256`、独立后端 JAR，共 27 项；**GitHub Latest = v0.25.5**。v0.25.1 是未交付的中间实测版，不单独发布。上传只归档已验证的本地构建，不改变各版本的功能/测试/未签名边界；v0.25.5 未重做真实微信重抓、全量101项或本版安装烟测。Release：https://github.com/KiryuEmu/product-warehouse/releases/tag/v0.25.5 。发布记录提交只更新文档，不重建或修改任何发布资产。
+
+**GitHub 发布独立复核（2027-01-02）**：通过代理使用匿名 GitHub REST API 获取公开 Release 列表、`/releases/latest` 与公开网页重定向，并对每个新资产重新从本地计算 SHA-256 后与远端 `digest`、`size` 比对。17 个公开 Release 中，本轮 9 个（v0.22.0、v0.23.0、v0.24.0、v0.24.1、v0.25.0、v0.25.2、v0.25.3、v0.25.4、v0.25.5）全部非草稿、非预发布、各 3 个资产且摘要/字节数/Release 说明匹配，合计 27 项；`/releases/latest` 与 `github.com/KiryuEmu/product-warehouse/releases/latest` 均解析到 `v0.25.5`。证据：`logs/verification/v0255-github-public-audit.json` 与同名 `.log`，上传日志 `logs/github-upload/publish.log`。
+
 ## v0.25.5 当前：小程序重复抓取独立快照（日期 / 商品全称 / 同日序号）
 
 ### A. 缺陷、行为变化与边界
@@ -18,14 +22,14 @@
 
 - **前端**：`pnpm run build` 即 `vue-tsc --noEmit && vite build` 成功（built in 6.21s，只有大于500kB chunk 的非阻断警告）；日志 `logs/verification/v0255-frontend-build.log`。
 - **后端**：`mvn -B -DskipTests package` BUILD SUCCESS；`backend/target/product-warehouse-backend-0.25.5.jar` **68,140,871 B**，SHA-256 `e8f301143aa315ee85a12e2400c593a27fc5d39d4f6a3d4517ea2256193ac1ad`。日志 `logs/verification/v0255-backend-package.log`。
-- **安装包**：`scripts/build-installer.ps1` 最终 exit0，`dist/installer/ProductWarehouse-Setup-0.25.5.exe` **141,463,459 B**，SHA-256 `ede1fd9797698232b535a8c028ed513a8748f4b612f8f016b3593322433f3269`，同名 `.sha256`、manifest `version=0.25.5`、`builtAtUtc=2027-01-02T00:12:00.3334132Z`。包内仍包含同哈希认证助手。日志 `logs/verification/installer-v0255-build.log`。**仅本机构建和哈希核对，未对 v0.25.5 安装包做安装/升级/启动烟测、未签名、未上传 GitHub。** 上一 v0.25.4 的实机安装与LAN证据保留在下方历史。
+- **安装包**：`scripts/build-installer.ps1` 最终 exit0，`dist/installer/ProductWarehouse-Setup-0.25.5.exe` **141,463,459 B**，SHA-256 `ede1fd9797698232b535a8c028ed513a8748f4b612f8f016b3593322433f3269`，同名 `.sha256`、manifest `version=0.25.5`、`builtAtUtc=2027-01-02T00:12:00.3334132Z`。包内仍包含同哈希认证助手。日志 `logs/verification/installer-v0255-build.log`。**仅本机构建和哈希核对，未对 v0.25.5 安装包做安装/升级/启动烟测、未签名；最终包、校验旁文件与独立后端 JAR 已归档至 GitHub Releases v0.25.5。** 上一 v0.25.4 的实机安装与LAN证据保留在下方历史。
 
 ## v0.25.4 上一版（历史）：双机局域网协同实测、安装包补齐认证助手
 
 ### A. 结论与最终交付
 
 - **验收对象是两套独立安装的 Windows 10 虚拟机，不是本机回环或同进程模拟。** 主机 2027-01-01 在 QEMU 11.2/WHPX 上运行两套各有独立 60 GB 动态盘、独立 MySQL 8.4.11、独立管理 NAT 的 Win10 Pro 22H2 x64 VM：节点 A `MHDL2J`（2 vCPU / 3 GiB，内网 `192.168.250.10`）与节点 B `5TCZYR`（2 vCPU / 2 GiB，内网 `192.168.250.20`），两者通过 QEMU socket 二层网络互通并有普通用户会话。实际虚拟化层为 QEMU/WHPX，不冒充 VMware。主机端口映射不同，故不是同机端口假 LAN。测试范围限隔离私有网段，无公网/任意 NAT 穿透声明。
-- **最终安装包** `dist\installer\ProductWarehouse-Setup-0.25.4.exe`：**141,452,294 B**，SHA-256 `6362725c5dc189fb13ff926bc23c5b4c0af7df353109be9a3e9ad72a6cde272c`，manifest `version=0.25.4`、`lanDiscovery` 标注随包认证助手，`builtAtUtc=2027-01-01T13:09:23.8502424Z`。后端 `backend\target\product-warehouse-backend-0.25.4.jar`：**68,139,398 B**，SHA-256 `558b6a1acc7c2f54d18c62483a3ba5cf5001bda3b11f51bdd0d1eff3aca9a98d`。认证助手 `auth-agent\target\pw-auth-agent-0.25.4-shaded.jar`（包内 `pw-auth-agent.jar`）：**12,551,202 B**，SHA-256 `f363e116d8c4be194a5954238044c7412668e961c069e757af1c5e14b2a3ccf6`。安装包未签名，仅本地交付、未推送 GitHub。
+- **最终安装包** `dist\installer\ProductWarehouse-Setup-0.25.4.exe`：**141,452,294 B**，SHA-256 `6362725c5dc189fb13ff926bc23c5b4c0af7df353109be9a3e9ad72a6cde272c`，manifest `version=0.25.4`、`lanDiscovery` 标注随包认证助手，`builtAtUtc=2027-01-01T13:09:23.8502424Z`。后端 `backend\target\product-warehouse-backend-0.25.4.jar`：**68,139,398 B**，SHA-256 `558b6a1acc7c2f54d18c62483a3ba5cf5001bda3b11f51bdd0d1eff3aca9a98d`。认证助手 `auth-agent\target\pw-auth-agent-0.25.4-shaded.jar`（包内 `pw-auth-agent.jar`）：**12,551,202 B**，SHA-256 `f363e116d8c4be194a5954238044c7412668e961c069e757af1c5e14b2a3ccf6`。安装包未签名，已发布 GitHub Releases。
 - **自动化回归**：认证助手 `logs\verification\v0254-auth-agent-test.log` 实际运行 **Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, BUILD SUCCESS**；前端生产构建成功。业务后端 Java/迁移未变，本版**未重跑**后端全部 101 项，101 项仍是 v0.25.3 同业务码的历史结果。最终二进制哈希、manifest、随包内容与真实 VM 内文件一致。
 
 ### B. 上线前复现的实际缺陷与修复
@@ -45,14 +49,14 @@
 ### D. 边界与保留
 
 - 真正验证的是两套独立 Win10 Pro VM、隔离二层私有 LAN、独立MySQL、各自安装 v0.25.4、真实mTLS与业务数据库/文件。未在公网、跨NAT/WAN、真实物理机路由器、VMware 或更大规模节点验证；不保证任意网络自动可通或零信任合规。防火墙规则仅限测试隔离VM并清理，产品不自动替用户开放 Windows 防火墙、不修改宿主网络、不绕过UAC。测试凭据与私钥只在隔离VM内，不纳入安装包/文档/提交。
-- 历史 v0.25.0–v0.25.3 均为单节点结果：v0.25.2 新建 Win10 QEMU 从零安装通过；v0.25.3 是已有测试VM覆盖升级/JWT/上传安全，不应表述为当时已验证双机 LAN。v0.25.4 才是实际局域网链路端到端通过后的交付版本。本版未重跑后端全量，仅新增认证助手专项/构建与双机真实验收；安装包未签名、未上传GitHub。见下方历史及 [HANDOFF.md](HANDOFF.md) 顶部、[INSTALLER.md](INSTALLER.md)、[USER_GUIDE.md](USER_GUIDE.md)、[LAN_INTERACTION_SYSTEM_DESIGN.md](LAN_INTERACTION_SYSTEM_DESIGN.md)。
+- 历史 v0.25.0–v0.25.3 均为单节点结果：v0.25.2 新建 Win10 QEMU 从零安装通过；v0.25.3 是已有测试VM覆盖升级/JWT/上传安全，不应表述为当时已验证双机 LAN。v0.25.4 才是实际局域网链路端到端通过后的交付版本。本版未重跑后端全量，仅新增认证助手专项/构建与双机真实验收；安装包未签名；本版历史产物已归档至 GitHub Releases，不代表后来新增实测。见下方历史及 [HANDOFF.md](HANDOFF.md) 顶部、[INSTALLER.md](INSTALLER.md)、[USER_GUIDE.md](USER_GUIDE.md)、[LAN_INTERACTION_SYSTEM_DESIGN.md](LAN_INTERACTION_SYSTEM_DESIGN.md)。
 
 ## v0.25.3 上一版（历史）：JWT 即时失效、上传内容校验与真实 v0.25.2 → v0.25.3 覆盖升级验收
 
 ### A. 结论与最终交付
 
 - **验收对象是真实、可继续使用的旧库与旧安装，不是新建空库。** 在 `E:\DSH WorkState\VMwareWin10Test` 的 Win10 Pro 22H2 x64 测试 VM（QEMU 11.2/WHPX、2 vCPU / 4 GiB RAM、60 GB 动态盘、普通非管理员 `pwtest`）中，先交互启动已安装 v0.25.2，确认 MySQL 8.4.11 在 `127.0.0.1:33306`、Flyway V1–V10 成功、22 张表；基线数据为组织1、用户15、角色4、权限15、角色权限49、商品20、SKU20、店铺3、发布任务2、商品分发8。原始输出 `logs\verification\v0253-vm-pre-upgrade-db.txt`。
-- **最终安装包** `dist\installer\ProductWarehouse-Setup-0.25.3.exe`：**132,915,519 B**，SHA-256 `9135398bc4637bc32431ca8d6b41c4c2f3cde15285d17f79f1cb8a674e4512f1`。最终后端 `backend\target\product-warehouse-backend-0.25.3.jar`：**68,139,400 B**，SHA-256 `a3c7da34f3df692cdd2c9c9c4295513a11d2b90da578e23b0c7a19a0edb2a881`。安装包未签名；与 v0.25.2 一样仅本地交付，未上传 GitHub。
+- **最终安装包** `dist\installer\ProductWarehouse-Setup-0.25.3.exe`：**132,915,519 B**，SHA-256 `9135398bc4637bc32431ca8d6b41c4c2f3cde15285d17f79f1cb8a674e4512f1`。最终后端 `backend\target\product-warehouse-backend-0.25.3.jar`：**68,139,400 B**，SHA-256 `a3c7da34f3df692cdd2c9c9c4295513a11d2b90da578e23b0c7a19a0edb2a881`。安装包未签名；当时仅本地交付，现已归档到 GitHub Releases。
 - **真实覆盖升级通过。** 主机到客户机的复制后 SHA-256 一致。在客户机以 Limited、普通用户交互任务执行新版安装器 `/S`：START `19:59:31.15` → EXITCODE=0 → DONE `19:59:54.44`，**23.29 s**。安装根仍为 `C:\Users\pwtest\AppData\Local\Programs\ProductWarehouse`，`VERSION.txt=0.25.3`，实际安装的 `app\product-warehouse-backend-0.25.3.jar` SHA-256 与最终制品一致。输出 `v0253-vm-upgrade-progress.txt`；随后启动日志 `v0253-vm-upgrade-launch.txt`。
 - **升级后首次启动通过。** 启动请求 `20:00:31.869`；随包 MySQL 选 33306、后端 8128、前端 4496、MySQL PID 1460；`20:00:52 [INFO] READY v0.25.3: http://127.0.0.1:5173/`，约 **20 s**，无 Docker/WSL/Redis/管理员，内置 JRE/Node/MySQL 与随包 VC++ 正常。完成证据另见 `logs\verification\v0253-vm-post-upgrade-db.txt`、`v0253-vm-post-security-db.txt`、`v0253-vm-baseline-launch-interactive.txt`。
 
@@ -142,7 +146,7 @@
 - **主分支合入后最终 V10 实跑**（证据 `logs\verification\v025-migration-v10-e2e-main.log`、`v10-e2e\20261231-124658\`）：旧PG克隆+93行夹具，主仓 V1–V10 全部成功；`01-fresh` SUCCESS（19源表/93行，目标22表=19+2新增+flyway，28外键/0孤儿，2新增表均0行，package_kind=PRODUCT）；`02-idempotent` ALREADY_MIGRATED；`03-refuse-nonempty-extra-table` exit1且目标不改；`04-replace-target` SUCCESS；`05-rollback` 大小写唯一键冲突 exit1且保留原目标。代理 V1–V9 回归也PASS；**未在真实生产体量或完整生产旧库副本上演练**，正式升级前应以备份副本预演。
 - 限制：不自动改写业务数据/大小写冲突，旧PG额外表/列或主键不一致拒绝；逻辑备份不是自动回灌脚本；回滚依赖保留旧安装和旧PG；切换后新写 MySQL 数据不会回旧库；大数据量性能未验证。细节、命令、限制见 [migration-tool/README.md](../migration-tool/README.md)。
 
-## v0.24.1（历史）：旧服务未退出导致覆盖升级出现双 JAR 的热修（仅本地未推送）
+## v0.24.1（历史）：旧服务未退出导致覆盖升级出现双 JAR 的热修（已发布 GitHub Releases）
 
 ### A. 用户现象、根因与修复
 
@@ -171,7 +175,7 @@
 4. **边界**：本机原已有健康 WSL/Docker；没有用户那台机的日志/远程复测，不能保证所有现场均仅此根因。已实测的是本地旧进程以管理员运行时的拒绝访问、UAC 停止及真实覆盖；未在本次实际执行卸载、全新机 DISM/WSL/Docker 下载安装或 Windows 重启。新机若仍异常，请先保留安装根 `logs\launcher.log`、`logs\setup-runtime.log`、`logs\backend.out.log`、`logs\backend.err.log`，不要先删除 `.env`、数据或数据库卷。
 5. **文档与 Git**：README、HANDOFF、INSTALLER、PRODUCT_SUMMARY、GITHUB_RELEASES、USER_GUIDE 与说明副本顶部已更新 v0.24.1；按用户此前“暂停上传”要求，本轮仅本地提交，不推送 GitHub、不创建 Release。以下 v0.24.0 条目为历史验证记录。
 
-## v0.24.0 历史：首次安装自动准备修复与 Docker Desktop CLI 配置（仅本地未推送）
+## v0.24.0 历史：首次安装自动准备修复与 Docker Desktop CLI 配置（已发布 GitHub Releases）
 
 ### A. 用户问题、改动与边界
 
